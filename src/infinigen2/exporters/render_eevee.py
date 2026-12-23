@@ -13,7 +13,6 @@ from pathlib import Path
 import bpy
 import procfunc as pf
 from procfunc.util.log import Suppress
-from typing_extensions import Unpack
 
 from infinigen2.exporters.util.blender_render import (
     DisplacementMode,
@@ -47,6 +46,8 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
+# Unpack for keyword arguments expects a TypedDict. Unpacking this dataclass
+# in the render signatures also triggers a shutdown crash in bpy 4.2.0.
 @dataclass
 class RenderEeveeParams:
     taa_render_samples: int = 64
@@ -112,7 +113,7 @@ def render_eevee(
     motion_blur_shutter: float | None = None,
     displacement_mode: DisplacementMode = DisplacementMode.DISPLACEMENT_AND_BUMP,
     allow_gt_types: bool = False,
-    **parameters: Unpack[RenderEeveeParams],
+    **parameters: bool | int | float | str,
 ) -> dict[ExportType, list[Path]]:
     """Render using Eevee with multiple passes"""
 
@@ -233,7 +234,7 @@ def render_eevee_ground_truth(
     depth_of_field_fstop: float | None = None,
     motion_blur_shutter: float | None = None,
     displacement_mode: DisplacementMode = DisplacementMode.DISPLACEMENT_AND_BUMP,
-    **parameters: Unpack[RenderEeveeParams],
+    **parameters: bool | int | float | str,
 ) -> dict[ExportType, list[Path]]:
     with override_shading_for_gt(objects):
         return render_eevee(

@@ -100,6 +100,7 @@ class RoomResult(NamedTuple):
     storages: list[pf.MeshObject]
     wall_planes: list[pf.MeshObject]
     plain_wall_planes: list[pf.MeshObject] = []
+    semantic_objects: dict[str, list[pf.MeshObject]] | None = None
 
 
 @pf.tracer.grammar
@@ -435,6 +436,10 @@ def room_unfurnished_rand(
         storages=walls.storages,
         wall_planes=walls.wall_planes,
         plain_wall_planes=[p for w in plain_walls for p in w.wall_planes],
+        semantic_objects={
+            "structure": structure + ceiling.backs + ceiling.sills + skirting,
+            "floor": [shape.floor],
+        },
     )
 
 
@@ -618,6 +623,7 @@ def room_livingroom_rand(
     tv_storages = [setup.mesh for setup in tv_setups]
     colliders = _with_objects(colliders, tv_objects)
 
+    desk_setup = None
     desk_objects = []
     desk_containers = []
     desk_supports = []
@@ -690,9 +696,27 @@ def room_livingroom_rand(
         storages=storages,
     )
 
-    all_objects = small_result.all_objects
+    furnished_count = len(room.all_objects) + len(furniture)
+    semantic_objects = {
+        **(room.semantic_objects or {}),
+        "furniture": furniture,
+        "decoration": small_result.all_objects[furnished_count:],
+        "sofa": [sofa.mesh for sofa in sofa_setup.sofas],
+        "rug": sofa_setup.rugs,
+        "throw_pillow": sofa_setup.throw_pillows,
+        "tv": [setup.tv for setup in tv_setups],
+        "tv_stand": tv_storages,
+        "storage": storage_setup.storages,
+    }
+    if desk_setup is not None:
+        semantic_objects.update(
+            desk=[desk_setup.desk],
+            chair=[desk_setup.chair],
+            monitor=desk_setup.monitors,
+        )
+
     return RoomResult(
-        all_objects=all_objects,
+        all_objects=small_result.all_objects,
         cameras=room.cameras,
         lights=room.lights + floor_result.lights + surface_result.lights,
         colliders=small_result.colliders,
@@ -702,6 +726,7 @@ def room_livingroom_rand(
         supports=supports,
         storages=storages,
         wall_planes=room.wall_planes,
+        semantic_objects=semantic_objects,
     )
 
 

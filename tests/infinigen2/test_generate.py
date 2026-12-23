@@ -3,6 +3,8 @@
 
 # Authors: Alexander Raistrick
 
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, cast
 
@@ -74,3 +76,52 @@ def test_execute_generators_preserves_hidden_collider_only_objects(
     assert collider.item().hide_render
     assert not result["objects"][0].item().hide_render
     assert "stray" not in bpy.data.objects
+
+
+def test_generate_import_exits_normally() -> None:
+    # The pytest process skips bpy teardown. A fresh interpreter exercises it.
+    subprocess.run(
+        [sys.executable, "-X", "faulthandler", "-c", "import infinigen2.generate"],
+        check=True,
+    )
+
+
+def test_scene_object_identity_preserves_collider_queries(
+    rng: np.random.Generator,
+) -> None:
+    scene = scene_with_collider_rand(rng)
+    visible, collider = scene.colliders.objs
+    child = pf.ops.primitives.mesh_cube(size=1.0)
+    child.item().name = "visible_child"
+    child.item().parent = visible.item()
+    visible.item().pass_index = 7
+    probe = pf.ops.primitives.mesh_cube(size=0.5)
+    visible.item().location.x = 5.0
+    probe.item().location.x = 0.5
+
+    data = {
+        "objects": [visible],
+        "colliders": scene.colliders,
+        "semantic_objects": {"sofa": [visible]},
+    }
+    assert ccol.intersection_test(scene.colliders, probe)
+    records = generate._record_scene_object_identity(data)
+    generate._hide_collider_viewport(data)
+
+    by_name = {record["object_name"]: record for record in records}
+    assert set(by_name) == {"visible", "visible_child", "collider_only"}
+    assert by_name["visible"]["category"] == "sofa"
+    assert by_name["visible"]["is_collider"]
+    assert not by_name["visible"]["collider_only"]
+    assert by_name["visible_child"]["category"] == "sofa"
+    assert by_name["collider_only"]["category"] == "collider"
+    assert by_name["collider_only"]["collider_only"]
+    assert len({record["instance_id"] for record in records}) == len(records)
+    assert generate._record_scene_object_identity(data) == records
+    assert visible.item()["infinigen_instance_id"] == by_name["visible"]["instance_id"]
+    assert visible.item().pass_index == 7
+    assert not visible.item().hide_get()
+    assert not visible.item().hide_render
+    assert collider.item().hide_get()
+    assert collider.item().hide_render
+    assert ccol.intersection_test(scene.colliders, probe)

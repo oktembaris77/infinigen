@@ -333,7 +333,7 @@ def _resolve_all_generators(
     ]
 
 
-def _cleanup_except_returnvals(return_data: dict) -> list[str]:
+def _scene_object_roles(return_data: dict):
     valid_objects = list(return_data.get("objects", []))
     valid_objects.extend(return_data.get("cameras", []))
     valid_objects.extend(return_data.get("lights", []))
@@ -349,6 +349,64 @@ def _cleanup_except_returnvals(return_data: dict) -> list[str]:
     collider_objects = {
         child for root in collider_objects for child in (root, *root.children_recursive)
     }
+    return visible_objects, collider_objects
+
+
+def _record_scene_object_identity(return_data: dict) -> list[dict[str, str | bool]]:
+    """Index the final objects and persist their identity in the Blender scene."""
+    visible, colliders = _scene_object_roles(return_data)
+    categories = {
+        obj.item(): category
+        for category, objects in return_data.get("semantic_objects", {}).items()
+        for obj in objects
+    }
+    records = []
+    for index, obj in enumerate(sorted(visible | colliders, key=lambda o: o.name), 1):
+        collider_only = obj not in visible
+        category = "collider" if collider_only else categories.get(obj)
+        if category is None:
+            parent = obj.parent
+            while parent is not None and category is None:
+                category = categories.get(parent)
+                parent = parent.parent
+        if category is None:
+            category = {"CAMERA": "camera", "LIGHT": "light", "CURVE": "curve"}.get(
+                obj.type, "unknown"
+            )
+
+        instance_id = f"obj-{index:06d}"
+        obj["infinigen_instance_id"] = instance_id
+        obj["infinigen_semantic_category"] = category
+        obj["infinigen_is_collider"] = obj in colliders
+        obj["infinigen_collider_only"] = collider_only
+        records.append(
+            {
+                "instance_id": instance_id,
+                "object_name": obj.name,
+                "category": category,
+                "is_collider": obj in colliders,
+                "collider_only": collider_only,
+            }
+        )
+    return records
+
+
+def _hide_collider_viewport(return_data: dict):
+    """Hide only collision helpers in saved scenes, after geometry processing."""
+    visible_objects, collider_objects = _scene_object_roles(return_data)
+    # Synchronize newly linked objects before accessing view-layer bases.
+    layers = [layer for scene in bpy.data.scenes for layer in scene.view_layers]
+    for layer in layers:
+        layer.update()
+    for asset in collider_objects - visible_objects:
+        asset.hide_render = True
+        for layer in layers:
+            if layer.objects.get(asset.name) == asset:
+                asset.hide_set(True, view_layer=layer)
+
+
+def _cleanup_except_returnvals(return_data: dict) -> list[str]:
+    visible_objects, collider_objects = _scene_object_roles(return_data)
     for asset in collider_objects - visible_objects:
         asset.hide_render = True
     valid_objects = visible_objects | collider_objects
@@ -514,6 +572,8 @@ def _unpack_scene(result, data: dict):
     # all_objects is the full scene set so far, not just this step's additions.
     data["objects"] = result.all_objects
     data["all_objects"] = result.all_objects
+    if pf.context.globals.current_trace_level is None:
+        data["semantic_objects"] = getattr(result, "semantic_objects", None) or {}
     data["cameras"] += getattr(result, "cameras", [])
     data["lights"] += getattr(result, "lights", [])
     if getattr(result, "environment", None) is not None:
@@ -811,6 +871,7 @@ def _main():  # noqa: C901
         for k, v in d.items():
             exports.setdefault(k, []).extend(v)
     generator_times = results.get("generator_times", {})
+    scene_objects = _record_scene_object_identity(results)
 
     if args.save_blend:
         bake_shared_modifier_prefixes(results["objects"])
@@ -831,6 +892,7 @@ def _main():  # noqa: C901
             if isinstance(args.save_blend, str)
             else args.output / "scene.blend"
         )
+        _hide_collider_viewport(results)
         pf.ops.file.save_blend(output_path=output_path)
 
     missing = [p for p in args.passes if p not in exports]
@@ -851,6 +913,7 @@ def _main():  # noqa: C901
         "seed": hex(seed),
         "hardware": get_hardware_info(),
         "generator_times": generator_times,
+        "scene_objects": scene_objects,
         "base_tris": results.get("base_tris"),
         "subdiv_tris": results.get("subdiv_tris"),
         "render_time_sec": results.get("render_time_sec"),
