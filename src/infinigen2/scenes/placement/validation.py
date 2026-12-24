@@ -9,6 +9,12 @@ import procfunc as pf
 import shapely
 
 from infinigen2.scenes.placement import collision as ccol
+from infinigen2.scenes.room.seating_relationships import (
+    coffee_table_centered_on_rug,
+    coffee_table_reachable,
+    rug_in_front,
+    side_table_reachable,
+)
 from infinigen2.scenes.setup_utils import bbox_face_grounded
 
 BOUNDARY_TOLERANCE = 0.01
@@ -38,6 +44,39 @@ def center_supported(
     origin = np.array([[(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]]])
     hits, _, _ = ccol.raycast(beneath, origin, np.array([[0.0, 0.0, -1.0]]))
     return bool(len(hits) and origin[0, 2] - hits[0, 2] <= max_gap)
+
+
+def _seating_relationship_checks(
+    groups: dict[str, list[pf.MeshObject]],
+) -> list[LayoutCheck]:
+    checks: list[LayoutCheck] = []
+    sofas = groups.get("sofa", [])
+    for rule, category, related in (
+        ("side_table_reach", "side_table", side_table_reachable),
+        ("coffee_table_reach", "coffee_table", coffee_table_reachable),
+        ("rug_in_front", "rug", rug_in_front),
+    ):
+        for obj in groups.get(category, []):
+            if sofas:
+                matches = [sofa for sofa in sofas if related(sofa, obj)]
+                checks.append(
+                    LayoutCheck(
+                        rule,
+                        "PASS" if matches else "FAIL",
+                        [obj.item().name, *(sofa.item().name for sofa in matches)],
+                    )
+                )
+    for rug in groups.get("centered_rug", []):
+        for table in groups.get("coffee_table", []):
+            centered = coffee_table_centered_on_rug(table, rug)
+            checks.append(
+                LayoutCheck(
+                    "coffee_table_rug_center",
+                    "PASS" if centered else "FAIL",
+                    [table.item().name, rug.item().name],
+                )
+            )
+    return checks
 
 
 def validate_livingroom(
@@ -87,7 +126,11 @@ def validate_livingroom(
             record("wall_intersection", not ccol.intersection_test(walls, obj), obj)
     bulky_colliders = ccol.collision_set(bulky, cache=colliders)
     if len(bulky_colliders.objs) > 1:
-        record("furniture_intersection", not ccol.any_self_collision(bulky_colliders), *bulky)
+        record(
+            "furniture_intersection",
+            not ccol.any_self_collision(bulky_colliders),
+            *bulky,
+        )
 
     for tv in groups.get("tv", []):
         stand = next(
@@ -107,6 +150,7 @@ def validate_livingroom(
             not ccol.intersection_test(bulky_colliders, doorway),
             doorway,
         )
+    checks.extend(_seating_relationship_checks(groups))
     for rule in (
         "inside_floor_outline",
         "floor_support",
@@ -114,6 +158,10 @@ def validate_livingroom(
         "furniture_intersection",
         "tv_support",
         "door_clearance",
+        "side_table_reach",
+        "coffee_table_reach",
+        "rug_in_front",
+        "coffee_table_rug_center",
     ):
         if not any(check.rule == rule for check in checks):
             checks.append(LayoutCheck(rule, "N/A", []))

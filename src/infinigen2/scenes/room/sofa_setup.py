@@ -54,6 +54,9 @@ class SofaSetupResult(NamedTuple):
     storage_containers: list[pf.MeshObject]
     supports: list[pf.MeshObject]
     storages: list[pf.MeshObject]
+    coffee_tables: tuple[pf.MeshObject, ...] = ()
+    side_tables: tuple[pf.MeshObject, ...] = ()
+    centered_rugs: tuple[pf.MeshObject, ...] = ()
 
 
 class TVSetupResult(NamedTuple):
@@ -377,6 +380,8 @@ def sofa_setup_wall_anchored_rand(
         storage_containers=around.storage_containers,
         supports=around.supports,
         storages=around.storages,
+        coffee_tables=around.coffee_tables,
+        centered_rugs=around.centered_rugs,
     )
 
 
@@ -443,6 +448,8 @@ def _sofas_around_rug_rand(
         storage_containers=[r.mesh for r in sofa_objs],
         supports=[r.mesh for r in center_coffee] + out_rugs,
         storages=[r.mesh for r in center_coffee],
+        coffee_tables=tuple(r.mesh for r in center_coffee),
+        centered_rugs=tuple(out_rugs),
     )
 
 
@@ -634,4 +641,6 @@ def sofa_setup_wall_rand(
         storage_containers=[r.mesh for r in sofa_objs],
         supports=tables + rug_objs,
         storages=tables,
+        coffee_tables=tuple(r.mesh for r in coffee_tables),
+        side_tables=tuple(r.mesh for r in side_tables),
     )

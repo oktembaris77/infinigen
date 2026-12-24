@@ -47,7 +47,7 @@ def test_valid_livingroom(livingroom):
     groups, colliders, _, _ = livingroom
     report = validate_livingroom(groups, colliders)
     assert report["status"] == "PASS"
-    assert {c["rule"] for c in report["checks"]} == {
+    assert {c["rule"] for c in report["checks"] if c["status"] != "N/A"} == {
         "inside_floor_outline",
         "floor_support",
         "wall_intersection",
@@ -55,7 +55,8 @@ def test_valid_livingroom(livingroom):
         "tv_support",
         "door_clearance",
     }
-    assert all(c["status"] == "PASS" for c in report["checks"])
+    applicable = [c for c in report["checks"] if c["status"] != "N/A"]
+    assert all(c["status"] == "PASS" for c in applicable)
 
 
 @pytest.mark.parametrize(
@@ -74,7 +75,9 @@ def test_invalid_furniture(livingroom, location, failing_rule):
     bpy.context.view_layer.update()
     report = validate_livingroom(groups, colliders)
     assert report["status"] == "FAIL"
-    assert failing_rule in {c["rule"] for c in report["checks"] if c["status"] == "FAIL"}
+    assert failing_rule in {
+        c["rule"] for c in report["checks"] if c["status"] == "FAIL"
+    }
 
 
 def test_unsupported_tv(livingroom):
@@ -83,7 +86,9 @@ def test_unsupported_tv(livingroom):
     bpy.context.view_layer.update()
     report = validate_livingroom(groups, colliders)
     assert report["status"] == "FAIL"
-    assert any(c["rule"] == "tv_support" and c["status"] == "FAIL" for c in report["checks"])
+    assert any(
+        c["rule"] == "tv_support" and c["status"] == "FAIL" for c in report["checks"]
+    )
 
 
 def test_concave_outline_rejects_overhang():
@@ -97,7 +102,9 @@ def test_unclassified_scene_has_no_validation():
     assert validate_livingroom({}, None) == {"status": "N/A", "checks": []}
 
 
-def test_cli_returns_failure_and_writes_validation_report(livingroom, tmp_path, monkeypatch):
+def test_cli_returns_failure_and_writes_validation_report(
+    livingroom, tmp_path, monkeypatch
+):
     groups, colliders, seat, _ = livingroom
     seat.item().location.x = 10
     monkeypatch.setattr(pf.ops.object, "clear_scene", lambda: None)
@@ -112,7 +119,9 @@ def test_cli_returns_failure_and_writes_validation_report(livingroom, tmp_path, 
         },
     )
     monkeypatch.setattr(
-        sys, "argv", ["infinigen", "fixture", "--validate-layout", "--output", str(tmp_path)]
+        sys,
+        "argv",
+        ["infinigen", "fixture", "--validate-layout", "--output", str(tmp_path)],
     )
     with pytest.raises(SystemExit) as exc:
         generate._main()
