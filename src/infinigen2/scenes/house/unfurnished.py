@@ -38,6 +38,7 @@ from infinigen2.scenes.house.floor_plan import (
     house_room_polygon,
     room_connect_rand,
     room_solve,
+    single_room_profile,
 )
 from infinigen2.scenes.house.outline import house_outline_rand
 from infinigen2.scenes.placement import collision as ccol
@@ -994,6 +995,7 @@ def house_unfurnished_rand(
     door_open_angle_deg: float | None = None,
     floor_materials: list[pf.Material] | None = None,
     wall_materials: list[pf.Material] | None = None,
+    boundary_rings: PolygonRings | None = None,
 ) -> HouseResult:
     """Dress a house shell with surface, wall, ceiling, and lighting options.
 
@@ -1022,20 +1024,27 @@ def house_unfurnished_rand(
         vec_wall = pf.nodes.shader.coord().uv
         wall_rngs = rng_wall_make.spawn(3)
         wall_materials = [wall_material_rand(r, vec_wall) for r in wall_rngs]
-    if room_count is None:
-        room_count = pf.random.randint(rng_room_count, 3, 9)
     if height is None:
         height = pf.random.clip_gaussian(rng_height, 2.8, 0.25, 2.4, 3.5)
-    outline = house_outline_rand(
-        rng_outline, dimensions=dimensions, room_count=room_count
-    )
-    profile = room_solve(
-        rng_profile,
-        outline.boundary_rings,
-        room_count,
-        wall_thickness=wall_thickness,
-        fillet_segments=outline.fillet_segments,
-    )
+    if boundary_rings is not None:
+        if room_count is not None and room_count != 1:
+            raise ValueError("An explicit single-room outline requires room_count=1")
+        profile = single_room_profile(
+            boundary_rings, 0.1 if wall_thickness is None else wall_thickness
+        )
+    else:
+        if room_count is None:
+            room_count = pf.random.randint(rng_room_count, 3, 9)
+        outline = house_outline_rand(
+            rng_outline, dimensions=dimensions, room_count=room_count
+        )
+        profile = room_solve(
+            rng_profile,
+            outline.boundary_rings,
+            room_count,
+            wall_thickness=wall_thickness,
+            fillet_segments=outline.fillet_segments,
+        )
     boundaries = profile.room_boundaries
     segments = room_connect_rand(rng_connections, profile.walls, len(boundaries))
     shape = house_floor_profile_to_planes(boundaries, segments, height=height)

@@ -5,6 +5,7 @@ import numpy as np
 import procfunc as pf
 import shapely
 
+from infinigen2.scenes.house.floor_plan import PolygonRings, house_room_polygon
 from infinigen2.scenes.room.seating_relationships import coffee_table_reachable
 
 CLUTTER_REFERENCE_DENSITY = 3.0
@@ -103,6 +104,7 @@ def score_livingroom(
     tv_checks: list[dict] | None,
     scene_objects: list[dict],
     clutter_level: int | None,
+    boundary_rings: PolygonRings | None = None,
 ) -> dict:
     """Report preference scores separately from eligibility under required rules."""
     if validation["status"] == "N/A":
@@ -163,7 +165,11 @@ def score_livingroom(
             }
         )
 
-    region = _outline(groups["floor"][0])
+    region = (
+        _outline(groups["floor"][0])
+        if boundary_rings is None
+        else house_room_polygon(boundary_rings)
+    )
     tv_values = [
         check["preference_score"]
         for check in tv_checks or []

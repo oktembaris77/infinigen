@@ -8,6 +8,7 @@ import numpy as np
 import procfunc as pf
 import shapely
 
+from infinigen2.scenes.house.floor_plan import PolygonRings, house_room_polygon
 from infinigen2.scenes.placement import collision as ccol
 from infinigen2.scenes.room.seating_relationships import (
     coffee_table_centered_on_rug,
@@ -111,7 +112,9 @@ def _decoration_support_checks(
 
 
 def validate_livingroom(
-    groups: dict[str, list[pf.MeshObject]], colliders: ccol.CollisionSet | None
+    groups: dict[str, list[pf.MeshObject]],
+    colliders: ccol.CollisionSet | None,
+    boundary_rings: PolygonRings | None = None,
 ) -> dict:
     """Inspect the final living-room arrangement using its declared object groups."""
     if "furniture" not in groups or not groups.get("floor"):
@@ -128,7 +131,11 @@ def validate_livingroom(
 
     floor = groups["floor"][0]
     floor_min, floor_max = pf.ops.attr.bbox_min_max(floor, global_coords=True)
-    region = shapely.box(*floor_min[:2], *floor_max[:2])
+    region = (
+        shapely.box(*floor_min[:2], *floor_max[:2])
+        if boundary_rings is None
+        else house_room_polygon(boundary_rings)
+    )
     floor_colliders = ccol.collision_set([floor], cache=colliders)
     supported = {
         obj.item(): obj

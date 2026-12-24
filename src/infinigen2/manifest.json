@@ -729,6 +729,10 @@
   },
   {
     "category": "Scene",
+    "name": "infinigen2.scenes.room.room.room_unfurnished_rand"
+  },
+  {
+    "category": "Scene",
     "name": "infinigen2.scenes.room.room.room_livingroom_rand",
     "old_names": ["livingroom_rand"]
   },

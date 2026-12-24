@@ -199,6 +199,15 @@ def get_parser():
         help="Report required layout checks and a separate living-room preference score",
     )
 
+    from infinigen2.scenes.house.room_outline import ROOM_SHAPES
+
+    parser.add_argument(
+        "--room-shape",
+        type=str.lower,
+        choices=ROOM_SHAPES,
+        help="Choose a polygon outline for an unfurnished room or living room",
+    )
+
     parser.add_argument(
         "--displacement_mode",
         type=str,
@@ -620,6 +629,7 @@ def _unpack_scene(result, data: dict):
         data["semantic_objects"] = getattr(result, "semantic_objects", None) or {}
         data["tv_viewing_checks"] = getattr(result, "tv_viewing_checks", None)
         data["seating_attempts"] = getattr(result, "seating_attempts", None)
+        data["boundary_rings"] = getattr(result, "boundary_rings", None)
     data["cameras"] += getattr(result, "cameras", [])
     data["lights"] += getattr(result, "lights", [])
     if getattr(result, "environment", None) is not None:
@@ -679,14 +689,15 @@ def _evaluate_layout(
     from infinigen2.scenes.placement.validation import validate_livingroom
 
     groups = data.get("semantic_objects", {})
-    validation = validate_livingroom(groups, data.get("colliders"))
+    boundary_rings = data.get("boundary_rings")
+    validation = validate_livingroom(groups, data.get("colliders"), boundary_rings)
     if not score:
         return validation, None
 
     from infinigen2.scenes.placement.quality import score_livingroom
 
     quality = score_livingroom(
-        validation, groups, data.get("tv_viewing_checks"), scene_objects, clutter_level
+        validation, groups, data.get("tv_viewing_checks"), scene_objects, clutter_level, boundary_rings
     )
     return validation, quality
 
@@ -867,6 +878,7 @@ def _main():  # noqa: C901
         or args.retry_livingroom
         or args.clutter_level is not None
         or args.score_layout
+        or args.room_shape is not None
     ):
         parser.error("Layout checks require generated scene geometry")
 
@@ -934,6 +946,7 @@ def _main():  # noqa: C901
         retry_livingroom=args.retry_livingroom,
         clutter_level=args.clutter_level,
         score_layout=args.score_layout,
+        room_shape=args.room_shape,
     )
 
     if args.trace is not None:
@@ -948,6 +961,10 @@ def _main():  # noqa: C901
         return
 
     resolved_generators = _resolve_all_generators(args.generators)
+    if args.room_shape is not None and not any(
+        "room_shape" in inspect.signature(func).parameters for _, _, func in resolved_generators
+    ):
+        parser.error("--room-shape requires a room generator that accepts polygon outlines")
     try:
         results = execute_generators(
             output_folder=args.output,
@@ -1030,6 +1047,8 @@ def _main():  # noqa: C901
     }
     if validation is not None:
         metadata["layout_validation"] = validation
+    if results.get("boundary_rings") is not None:
+        metadata["room_boundary_rings"] = results["boundary_rings"]
     if results.get("seating_attempts") is not None:
         metadata["seating_attempts"] = results["seating_attempts"]
     tv_viewing_checks = results.get("tv_viewing_checks")

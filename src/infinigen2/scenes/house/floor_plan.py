@@ -31,6 +31,7 @@ __all__ = [
     "house_room_polygon",
     "room_connect_rand",
     "room_solve",
+    "single_room_profile",
     "wall_is_exterior",
     "wall_length",
 ]
@@ -304,7 +305,25 @@ def room_solve(
             break
     else:
         raise ValueError("Could not divide the outline into rooms")
-    walls = _walls(tuple(rooms), wall_thickness, fillet_segments)
+    return _finished_profile(tuple(rooms), wall_thickness, fillet_segments)
+
+
+def single_room_profile(
+    boundary_rings: PolygonRings, wall_thickness: float
+) -> HouseFloorProfileResult:
+    """Build the same centered walls and finished inset used by a house plan."""
+    contour = house_room_polygon(boundary_rings)
+    if not contour.is_valid or contour.is_empty or not (0 < wall_thickness < float("inf")):
+        raise ValueError("A valid room polygon and positive finite wall thickness are required")
+    return _finished_profile((contour,), wall_thickness, ())
+
+
+def _finished_profile(
+    rooms: tuple[BaseGeometry, ...],
+    wall_thickness: float,
+    fillet_segments: tuple[tuple[Point2D, Point2D], ...],
+) -> HouseFloorProfileResult:
+    walls = _walls(rooms, wall_thickness, fillet_segments)
     boundaries = []
     for room in rooms:
         inset = room.buffer(-wall_thickness / 2, join_style="mitre")

@@ -11,6 +11,8 @@ import procfunc as pf
 
 from infinigen2.lighting import sky_lighting
 from infinigen2.objects import window
+from infinigen2.scenes.house.floor_plan import PolygonRings, house_room_polygon
+from infinigen2.scenes.house.room_outline import room_outline
 from infinigen2.scenes.placement import collision as ccol
 from infinigen2.scenes.room.bathroom_setup import bathroom_setup_rand
 from infinigen2.scenes.room.bed_setup import bed_setup_multi_rand, bed_setup_rand
@@ -107,6 +109,7 @@ class RoomResult(NamedTuple):
     semantic_objects: dict[str, list[pf.MeshObject]] | None = None
     tv_viewing_checks: list[dict] | None = None
     seating_attempts: int | None = None
+    boundary_rings: PolygonRings | None = None
 
 
 @pf.tracer.grammar
@@ -364,6 +367,39 @@ def _kitchen_dimensions_rand(rng: pf.RNG) -> pf.Vector:
     return pf.Vector((width, depth, height))
 
 
+def _polygon_room_unfurnished(rng: pf.RNG, dimensions: pf.Vector, room_shape: str) -> RoomResult:
+    from infinigen2.scenes.house.unfurnished import house_unfurnished_rand
+
+    outline = room_outline(room_shape, float(dimensions.x), float(dimensions.y))
+    house = house_unfurnished_rand(
+        rng,
+        room_count=1,
+        height=float(dimensions.z),
+        wall_thickness=ROOM_WALL_THICKNESS,
+        boundary_rings=outline,
+    )
+    room = house.rooms[0]
+    return RoomResult(
+        all_objects=house.all_objects,
+        cameras=house.cameras,
+        lights=house.lights,
+        colliders=house.colliders,
+        floor=room.floor,
+        dimensions=house.dimensions,
+        storage_containers=[],
+        supports=[],
+        storages=[],
+        wall_planes=room.flat_walls,
+        semantic_objects={
+            "structure": house.all_objects,
+            "floor": [room.floor],
+            "ceiling": [room.ceiling],
+            "wall": room.walls,
+        },
+        boundary_rings=room.boundary_rings,
+    )
+
+
 @pf.tracer.grammar
 def room_unfurnished_rand(
     rng: pf.RNG,
@@ -372,10 +408,16 @@ def room_unfurnished_rand(
     frame_end: int = 1,
     n_plain_walls: int = 0,
     plain_wall_offset: int = 0,
+    room_shape: str | None = None,
 ) -> RoomResult:
     """`n_plain_walls` non-door walls, counted from `plain_wall_offset`, stay
     featureless and are returned as `plain_wall_planes`."""
     del frame_start, frame_end
+    if room_shape is not None:
+        if dimensions is None:
+            rng_dimensions, rng = rng.spawn(2)
+            dimensions = _livingroom_dimensions_rand(rng_dimensions)
+        return _polygon_room_unfurnished(rng, dimensions, room_shape)
     (
         rng_shape,
         rng_materials,
@@ -622,6 +664,7 @@ def room_livingroom_rand(
     retry_livingroom: bool = False,
     clutter_level: int | None = None,
     score_layout: bool = False,
+    room_shape: str | None = None,
 ) -> RoomResult:
     (
         rng_dimensions,
@@ -640,7 +683,9 @@ def room_livingroom_rand(
         dimensions,
         frame_start=frame_start,
         frame_end=frame_end,
+        room_shape=room_shape,
     )
+    region = house_room_polygon(room.boundary_rings) if room.boundary_rings else None
 
     def make_sofas(seating_rng: pf.RNG) -> SofaSetupResult:
         rng_sofa_choice, rng_sofa_setup = seating_rng.spawn(2)
@@ -660,8 +705,9 @@ def room_livingroom_rand(
                     lambda sofa_rng: sofa_setup_centered_rand(
                         sofa_rng,
                         bbox_min=pf.Vector((0.0, 0.0, 0.0)),
-                        bbox_max=dimensions,
+                        bbox_max=room.dimensions,
                         colliders=room.colliders,
+                        region=region,
                     ),
                     7.0,
                 ),
@@ -841,6 +887,7 @@ def room_livingroom_rand(
         semantic_objects=semantic_objects,
         tv_viewing_checks=tv_viewing_checks,
         seating_attempts=seating_attempts,
+        boundary_rings=room.boundary_rings,
     )
 
 
