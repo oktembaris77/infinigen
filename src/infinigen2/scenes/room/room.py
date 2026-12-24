@@ -124,6 +124,7 @@ class RoomResult(NamedTuple):
     boundary_rings: PolygonRings | None = None
     configured_openings: tuple[dict, ...] = ()
     opening_walls: tuple[dict, ...] = ()
+    kitchen_equipped: bool = False
 
 
 @pf.tracer.grammar
@@ -1433,6 +1434,7 @@ def room_kitchen_rand(
     dimensions: pf.Vector | None = None,
     frame_start: int = 1,
     frame_end: int = 1,
+    equip_kitchen: bool = False,
 ) -> RoomResult:
     (
         rng_dimensions,
@@ -1481,13 +1483,25 @@ def room_kitchen_rand(
     tables = table_fn(rng_table, room.wall_planes, dimensions, table_colliders)
     for keepout in keepouts:
         delete_object(keepout.item())
+    cooktops, refrigerators = [], []
+    kitchen_colliders = _with_objects(kitchen_setup.colliders, tables.all_objects)
+    if equip_kitchen:
+        from infinigen2.scenes.room.kitchen_appliances import place_appliances
+
+        lo, hi = pf.ops.attr.bbox_min_max(room.floor, global_coords=True)
+        cooktops, refrigerators = place_appliances(
+            rng.spawn(1)[0], kitchen_setup.countertops, room.wall_planes,
+            kitchen_colliders, shapely.box(*lo[:2], *hi[:2]),
+        )
+        kitchen_colliders = _with_objects(kitchen_colliders, cooktops + refrigerators)
     storage_setup = wall_storage_setup_rand(
         rng_storage,
         wall_planes=room.wall_planes,
-        colliders=_with_objects(kitchen_setup.colliders, tables.all_objects),
+        colliders=kitchen_colliders,
     )
     furniture = (
         kitchen_setup.all_objects + tables.all_objects + storage_setup.all_objects
+        + cooktops + refrigerators
     )
     storage_containers = (
         room.storage_containers
@@ -1543,6 +1557,16 @@ def room_kitchen_rand(
         storages=storages,
         wall_planes=room.wall_planes,
         plain_wall_planes=room.plain_wall_planes,
+        kitchen_equipped=equip_kitchen,
+        semantic_objects={
+            **(room.semantic_objects or {}),
+            "kitchen_furniture": furniture,
+            "countertop": kitchen_setup.countertops,
+            "sink": list(kitchen_setup.sinks),
+            "cooktop": cooktops,
+            "refrigerator": refrigerators,
+            "decoration": small_result.all_objects[len(room.all_objects) + len(furniture):],
+        },
     )
 
 

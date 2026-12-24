@@ -220,6 +220,8 @@ def get_parser():
         help="Require a wall-aligned bed and clear storage access during bedroom placement",
     )
 
+    parser.add_argument("--equip-kitchen", action="store_true", help="Place a cooktop and refrigerator")
+
     parser.add_argument(
         "--displacement_mode",
         type=str,
@@ -644,6 +646,7 @@ def _unpack_scene(result, data: dict):
         data["boundary_rings"] = getattr(result, "boundary_rings", None)
         data["configured_openings"] = getattr(result, "configured_openings", ())
         data["opening_walls"] = getattr(result, "opening_walls", ())
+        data["kitchen_equipped"] = getattr(result, "kitchen_equipped", False)
     data["cameras"] += getattr(result, "cameras", [])
     data["lights"] += getattr(result, "lights", [])
     if getattr(result, "environment", None) is not None:
@@ -704,6 +707,10 @@ def _evaluate_layout(
 
     groups = data.get("semantic_objects", {})
     boundary_rings = data.get("boundary_rings")
+    if "kitchen_furniture" in groups:
+        from infinigen2.scenes.placement.kitchen_validation import validate_kitchen
+
+        return validate_kitchen(groups, data.get("colliders"), equipped=bool(data.get("kitchen_equipped"))), None
     if "bedroom_furniture" in groups:
         from infinigen2.scenes.placement.bedroom_validation import validate_bedroom
 
@@ -904,6 +911,7 @@ def _main():  # noqa: C901
         or args.room_shape is not None
         or args.openings is not None
         or args.bedroom_access
+        or args.equip_kitchen
     ):
         parser.error("Layout checks require generated scene geometry")
 
@@ -983,6 +991,7 @@ def _main():  # noqa: C901
         room_shape=args.room_shape,
         opening_specs=opening_specs,
         enforce_bedroom_access=args.bedroom_access,
+        equip_kitchen=args.equip_kitchen,
     )
 
     if args.trace is not None:
@@ -1001,6 +1010,7 @@ def _main():  # noqa: C901
         ("--room-shape", args.room_shape, "room_shape"),
         ("--openings", args.openings, "opening_specs"),
         ("--bedroom-access", args.bedroom_access or None, "enforce_bedroom_access"),
+        ("--equip-kitchen", args.equip_kitchen or None, "equip_kitchen"),
     ):
         if requested is not None and not any(
             parameter in inspect.signature(func).parameters for _, _, func in resolved_generators

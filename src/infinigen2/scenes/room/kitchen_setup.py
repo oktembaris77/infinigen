@@ -53,6 +53,7 @@ class KitchenSetupResult(NamedTuple):
     storage_containers: list[pf.MeshObject]
     supports: list[pf.MeshObject]
     storages: list[pf.MeshObject]
+    sinks: tuple[pf.MeshObject, ...] = ()
 
 
 class KitchenModuleArrayResult(NamedTuple):
@@ -116,6 +117,7 @@ def _setup_result(
         storage_containers=sinks + uppers,
         supports=countertops + sinks,
         storages=countertops + cabinets + uppers,
+        sinks=tuple(sinks),
     )
 
 
@@ -1183,4 +1185,5 @@ def kitchen_setup_rand(
         storage_containers=arrays.storage_containers + islands.storage_containers,
         supports=arrays.supports + islands.supports,
         storages=arrays.storages + islands.storages,
+        sinks=arrays.sinks + islands.sinks,
     )
