@@ -120,6 +120,13 @@ def _warn_if_sheared(
     )
 
 
+def object_pose(obj: bpy.types.Object) -> tuple[Vector, Quaternion, Vector]:
+    """Read the world-space pose shared by layout JSON and object-data NPZ."""
+    location, rotation, scale = obj.matrix_world.decompose()
+    _warn_if_sheared(obj, location, rotation, scale)
+    return location, rotation, scale
+
+
 def _capture_frame(
     buffers: dict[str, np.ndarray],
     objs: list[bpy.types.Object],
@@ -128,7 +135,7 @@ def _capture_frame(
 ) -> None:
     """Write every object's current-frame world state into column idx."""
     for i, o in enumerate(objs):
-        location, rotation, scale = o.matrix_world.decompose()
+        location, rotation, scale = object_pose(o)
         eulers[i] = rotation.to_euler("XYZ", eulers[i])
         bbox = np.asarray(o.bound_box, dtype=np.float32)
         buffers["location_meters"][i, :, idx] = location
@@ -136,7 +143,6 @@ def _capture_frame(
         buffers["scale"][i, :, idx] = scale
         buffers["local_bbox_min"][i, :, idx] = bbox.min(axis=0)
         buffers["local_bbox_max"][i, :, idx] = bbox.max(axis=0)
-        _warn_if_sheared(o, location, rotation, scale)
 
 
 def collect_object_data(

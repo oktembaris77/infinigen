@@ -106,3 +106,30 @@ uv run infinigen bricks_rand --trace codestats --trace_level RANDOM_CONTROL  # f
 ```
 
 See the [Contributing Guide](Contributing) for the full development workflow, including how to transpile Blender node graphs into `procfunc` generators.
+
+## Semantic room layout JSON
+
+Generate a static layout for an editor or engine using one room generator.
+
+```bash
+uv run infinigen room_livingroom_rand --seed 3 --layout-json --output output/room
+```
+
+`layout.json` schema version 1 uses right-handed Blender world coordinates in
+meters with +Z up. The pose is captured at the first requested frame. Object
+rotations are XYZ Euler angles in radians. The document contains floor boundary
+rings, wall instance IDs, indexed wall segments when available, and opening
+records that reference visible object IDs. Configured openings also include
+their authored dimensions and wall placement. Object records carry category,
+world pose, local bounds, lock status, and support ID when available.
+
+Set `--layout-assets references.json` to assign separate GLB paths or URLs to
+visible instance IDs. For example, a reference file could contain
+`{"obj-000012": "models/sofa.glb"}`. Relative references should resolve from
+the layout file. Use assets normalized to the object's local origin and axes.
+Use the same generator options and seed when adding references to a previously
+generated layout. Instances without a reference carry a null `asset_uri`.
+
+The JSON command runs without scene baking or rendering. Add `--save_blend`
+to also save a Blender scene. Use `--validate-layout` to require the existing
+physical validation before publishing the layout file.

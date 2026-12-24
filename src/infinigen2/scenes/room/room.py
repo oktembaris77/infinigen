@@ -491,6 +491,8 @@ def room_unfurnished_rand(
     walls = room_walls_rand(
         rng_walls, shape, [door] + plain_walls, rotated[n_plain_walls:], wall_materials
     )
+    for window_obj in walls.decorations.get("window", ()):
+        window_obj.item()["infinigen_layout_opening"] = "window"
     skirting = skirting_rand(rng_skirting, walls=walls.wall_planes + [shape.walls])
     for wall_plane in walls.wall_planes:
         overlap_wall_plane_edges(wall_plane, ROOM_WALL_THICKNESS)

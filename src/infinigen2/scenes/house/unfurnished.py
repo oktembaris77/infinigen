@@ -1111,6 +1111,9 @@ def house_walls_rand(
     for result in results:
         for kind, objs in result.decorations.items():
             decorations[kind].extend(objs)
+    for kind in ("window", "door"):
+        for obj in decorations[kind]:
+            obj.item()["infinigen_layout_opening"] = kind
     return HouseWallResult(
         sides=tuple(sides),
         planes_interior=[obj for side in interior for obj in side.result.wall_planes],

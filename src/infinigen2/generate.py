@@ -170,6 +170,17 @@ def get_parser():
     )
 
     parser.add_argument(
+        "--layout-json",
+        action="store_true",
+        help="Write layout.json from one room without a render exporter",
+    )
+    parser.add_argument(
+        "--layout-assets",
+        type=Path,
+        help="JSON object mapping layout instance IDs to normalized GLB references",
+    )
+
+    parser.add_argument(
         "--validate-layout",
         action="store_true",
         help="Audit a generated living room and exit with status 1 for invalid layouts",
@@ -674,6 +685,7 @@ def _unpack_scene(result, data: dict):
         data["boundary_rings"] = getattr(result, "boundary_rings", None)
         data["configured_openings"] = getattr(result, "configured_openings", ())
         data["opening_walls"] = getattr(result, "opening_walls", ())
+        data["room_dimensions"] = getattr(result, "dimensions", None)
         data["kitchen_equipped"] = getattr(result, "kitchen_equipped", False)
         data["bathroom_requires_wet_area"] = getattr(result, "bathroom_requires_wet_area", False)
     data["cameras"] += getattr(result, "cameras", [])
@@ -944,6 +956,22 @@ def _configure_log_level(args):
 def _main():  # noqa: C901
     parser = get_parser()
     args = parser.parse_args()
+    if args.layout_assets is not None and not args.layout_json:
+        parser.error("--layout-assets requires --layout-json")
+    if args.layout_json and (
+        len(args.generators) != 1
+        or not args.generators[0].startswith("room_")
+        or args.trace is not None
+    ):
+        parser.error("--layout-json requires one room generator without tracing")
+    asset_references = {}
+    if args.layout_assets is not None:
+        from infinigen2.exporters.layout_json import read_asset_references
+
+        try:
+            asset_references = read_asset_references(args.layout_assets)
+        except (OSError, ValueError) as exc:
+            parser.error(f"Invalid layout assets: {exc}")
     custom_specs = {}
     os.environ.pop("INFINIGEN2_CUSTOM_ASSETS", None)
     from infinigen2.util.custom_sofa import infer_category, resolve_front, infer_geometry_category, infer_sofa_front
@@ -958,8 +986,8 @@ def _main():  # noqa: C901
             parser.error("Invalid or duplicate custom asset category, path or front")
         custom_specs[category] = [str(Path(path).resolve()), front]
     if custom_specs:
-        if (args.generators not in (["room_livingroom_rand"], ["room_bedroom_rand"], ["room_diningroom_rand"]) or (args.generators != ["room_livingroom_rand"] and set(custom_specs) != {"storage"}) or args.trace is not None or args.object_controls is not None or not args.save_blend):
-            parser.error("Custom assets require living room or storage in bedroom/dining room, save_blend and no locks/trace")
+        if (args.generators not in (["room_livingroom_rand"], ["room_bedroom_rand"], ["room_diningroom_rand"]) or (args.generators != ["room_livingroom_rand"] and set(custom_specs) != {"storage"}) or args.trace is not None or args.object_controls is not None or not (args.save_blend or args.layout_json)):
+            parser.error("Custom assets require living room or storage in bedroom/dining room, save_blend or layout-json, and no locks/trace")
         os.environ["INFINIGEN2_CUSTOM_ASSETS"] = json.dumps(custom_specs)
         args.validate_layout = True
         if args.generators == ["room_bedroom_rand"]:
@@ -968,8 +996,8 @@ def _main():  # noqa: C901
     os.environ.pop("INFINIGEN2_CUSTOM_SOFA", None)
     os.environ.pop("INFINIGEN2_CUSTOM_FRONT", None)
     if custom is not None:
-        if not custom.is_file() or not getattr(args, "custom_front", None) or args.generators != ["room_livingroom_rand"] or args.trace is not None or args.object_controls is not None or not args.save_blend:
-            parser.error("Custom sofa requires existing file, explicit front, living room, save_blend and no locks/trace")
+        if not custom.is_file() or not getattr(args, "custom_front", None) or args.generators != ["room_livingroom_rand"] or args.trace is not None or args.object_controls is not None or not (args.save_blend or args.layout_json):
+            parser.error("Custom sofa requires existing file, explicit front, living room, save_blend or layout-json, and no locks/trace")
         os.environ["INFINIGEN2_CUSTOM_SOFA"] = str(custom.resolve())
         try:
             os.environ["INFINIGEN2_CUSTOM_FRONT"] = infer_sofa_front(custom) if args.custom_front == "auto" else args.custom_front
@@ -1195,6 +1223,23 @@ def _main():  # noqa: C901
         and assessment["status"] == "FAIL"
     )
 
+    layout = None
+    if args.layout_json and not quality_failed and (
+        validation is None or validation["status"] != "FAIL"
+    ):
+        from infinigen2.exporters.layout_json import collect_layout
+
+        frame = bpy.context.scene.frame_current
+        try:
+            layout = collect_layout(
+                results, scene_objects, seed, args.frames[0], asset_references
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+        finally:
+            if bpy.context.scene.frame_current != frame:
+                bpy.context.scene.frame_set(frame)
+
     if args.save_blend and not quality_failed:
         bake_shared_modifier_prefixes(results["objects"])
         for l in [
@@ -1218,7 +1263,7 @@ def _main():  # noqa: C901
         pf.ops.file.save_blend(output_path=output_path)
 
     missing = [p for p in args.passes if p not in exports]
-    if missing:
+    if missing and not args.layout_json:
         logger.warning(f"Requested passes were not produced: {missing}")
 
     def _serialize_arg(v):
@@ -1278,6 +1323,11 @@ def _main():  # noqa: C901
                 if check.get("status") == "FAIL":
                     logger.error("Layout check FAIL: %s", json.dumps(check, default=str))
         raise SystemExit(1)
+
+    if layout is not None:
+        from infinigen2.exporters.layout_json import write_layout
+
+        write_layout(args.output / "layout.json", layout)
 
 
 def main():
