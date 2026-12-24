@@ -32,12 +32,14 @@ from infinigen2.scenes.room.dining_table_setup import (
     table_dining_setup_wall_rand,
 )
 from infinigen2.scenes.room.kitchen_setup import kitchen_setup_rand
+from infinigen2.scenes.room.livingroom_seating import retry_seating_group
 from infinigen2.scenes.room.room_shape import (
     RoomShapeResult,
     room_shape_rand,
 )
 from infinigen2.scenes.room.skirting import skirting_rand
 from infinigen2.scenes.room.sofa_setup import (
+    SofaSetupResult,
     sofa_setup_centered_rand,
     sofa_setup_wall_rand,
     tv_setup_wall_rand,
@@ -103,6 +105,7 @@ class RoomResult(NamedTuple):
     plain_wall_planes: list[pf.MeshObject] = []
     semantic_objects: dict[str, list[pf.MeshObject]] | None = None
     tv_viewing_checks: list[dict] | None = None
+    seating_attempts: int | None = None
 
 
 @pf.tracer.grammar
@@ -578,6 +581,7 @@ def room_livingroom_rand(
     frame_start: int = 1,
     frame_end: int = 1,
     require_tv_viewing: bool = False,
+    retry_livingroom: bool = False,
 ) -> RoomResult:
     (
         rng_dimensions,
@@ -598,43 +602,59 @@ def room_livingroom_rand(
         frame_end=frame_end,
     )
 
-    rng_sofa_choice, rng_sofa_setup = rng_sofa.spawn(2)
-    sofa_func = pf.control.choice(
-        rng_sofa_choice,
-        [
-            (
-                lambda sofa_rng: sofa_setup_wall_rand(
-                    sofa_rng,
-                    wall_planes=room.wall_planes,
-                    bbox_min=pf.Vector((0.0, 0.0, 0.0)),
-                    colliders=room.colliders,
+    def make_sofas(seating_rng: pf.RNG) -> SofaSetupResult:
+        rng_sofa_choice, rng_sofa_setup = seating_rng.spawn(2)
+        sofa_func = pf.control.choice(
+            rng_sofa_choice,
+            [
+                (
+                    lambda sofa_rng: sofa_setup_wall_rand(
+                        sofa_rng,
+                        wall_planes=room.wall_planes,
+                        bbox_min=pf.Vector((0.0, 0.0, 0.0)),
+                        colliders=room.colliders,
+                    ),
+                    3.0,
                 ),
-                3.0,
-            ),
-            (
-                lambda sofa_rng: sofa_setup_centered_rand(
-                    sofa_rng,
-                    bbox_min=pf.Vector((0.0, 0.0, 0.0)),
-                    bbox_max=dimensions,
-                    colliders=room.colliders,
+                (
+                    lambda sofa_rng: sofa_setup_centered_rand(
+                        sofa_rng,
+                        bbox_min=pf.Vector((0.0, 0.0, 0.0)),
+                        bbox_max=dimensions,
+                        colliders=room.colliders,
+                    ),
+                    7.0,
                 ),
-                7.0,
-            ),
-        ],
-    )
-    sofa_setup = sofa_func(rng_sofa_setup)
-    colliders = _with_objects(room.colliders, sofa_setup.all_objects)
+            ],
+        )
+        return sofa_func(rng_sofa_setup)
+
     clearance_helpers = tuple((room.semantic_objects or {}).get("door_clearance", ()))
-    tv_setups = tv_setup_wall_rand(
-        rng_tv,
-        wall_planes=room.wall_planes,
-        colliders=colliders,
-        viewing_sofas=sofa_setup.sofas if require_tv_viewing else None,
-        clearance_helpers=clearance_helpers,
-    )
+    require_tv_viewing = require_tv_viewing or retry_livingroom
+
+    def make_tvs(seating_tv_rng: pf.RNG, sofas: SofaSetupResult):
+        return tv_setup_wall_rand(
+            seating_tv_rng,
+            wall_planes=room.wall_planes,
+            colliders=_with_objects(room.colliders, sofas.all_objects),
+            viewing_sofas=sofas.sofas if require_tv_viewing else None,
+            clearance_helpers=clearance_helpers,
+        )
+
+    seating_attempts = None
+    if retry_livingroom:
+        seating = retry_seating_group(
+            rng.spawn(1)[0], make_sofas, make_tvs, first_rngs=(rng_sofa, rng_tv)
+        )
+        sofa_setup = seating.sofas
+        tv_setups = seating.tv_setups
+        seating_attempts = seating.attempts
+    else:
+        sofa_setup = make_sofas(rng_sofa)
+        tv_setups = make_tvs(rng_tv, sofa_setup)
     tv_objects = [obj for setup in tv_setups for obj in setup.all_objects]
     tv_storages = [setup.mesh for setup in tv_setups]
-    colliders = _with_objects(colliders, tv_objects)
+    colliders = _with_objects(room.colliders, sofa_setup.all_objects + tv_objects)
 
     desk_setup = None
     desk_objects = []
@@ -761,6 +781,7 @@ def room_livingroom_rand(
         wall_planes=room.wall_planes,
         semantic_objects=semantic_objects,
         tv_viewing_checks=tv_viewing_checks,
+        seating_attempts=seating_attempts,
     )
 
 

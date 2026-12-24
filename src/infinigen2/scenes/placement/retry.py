@@ -8,10 +8,20 @@ from typing import Any, Callable, TypeVar
 import procfunc as pf
 
 __all__ = [
+    "PlacementExhausted",
     "repeat_attempts",
 ]
 
 T = TypeVar("T")
+
+
+class PlacementExhausted(RuntimeError):
+    """A required placement group failed all of its attempts."""
+
+    def __init__(self, group: str, attempts: int):
+        self.group = group
+        self.attempts = attempts
+        super().__init__(f"Required placement group {group!r} failed after {attempts} attempts")
 
 
 def repeat_attempts(

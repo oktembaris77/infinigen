@@ -60,6 +60,7 @@ from infinigen2.exporters.realize_mesh import (
 )
 from procfunc.util.manifest import import_item
 from procfunc.util.teardown import skip_teardown_on_exit
+from infinigen2.scenes.placement.retry import PlacementExhausted
 from infinigen2.util.hardware_info import get_hardware_info
 from infinigen2.util.scene_cleanup import delete_object
 from infinigen2.util.codestats import compute_stats
@@ -171,6 +172,12 @@ def get_parser():
         "--require-tv-viewing",
         action="store_true",
         help="Place a living-room TV only when at least one sofa has a suitable view",
+    )
+
+    parser.add_argument(
+        "--retry-livingroom",
+        action="store_true",
+        help="Retry the living-room seating and optional TV as a group",
     )
 
     parser.add_argument(
@@ -587,6 +594,7 @@ def _unpack_scene(result, data: dict):
     if pf.context.globals.current_trace_level is None:
         data["semantic_objects"] = getattr(result, "semantic_objects", None) or {}
         data["tv_viewing_checks"] = getattr(result, "tv_viewing_checks", None)
+        data["seating_attempts"] = getattr(result, "seating_attempts", None)
     data["cameras"] += getattr(result, "cameras", [])
     data["lights"] += getattr(result, "lights", [])
     if getattr(result, "environment", None) is not None:
@@ -799,7 +807,9 @@ def _main():  # noqa: C901
         list_command.main()
         return
 
-    if args.trace is not None and (args.validate_layout or args.require_tv_viewing):
+    if args.trace is not None and (
+        args.validate_layout or args.require_tv_viewing or args.retry_livingroom
+    ):
         parser.error("Layout checks require generated scene geometry")
 
     if not args.generators:
@@ -863,6 +873,7 @@ def _main():  # noqa: C901
         focal_length_mm=args.focal_length_mm,
         camera_indices=args.cameras,
         require_tv_viewing=args.require_tv_viewing,
+        retry_livingroom=args.retry_livingroom,
     )
 
     if args.trace is not None:
@@ -877,12 +888,24 @@ def _main():  # noqa: C901
         return
 
     resolved_generators = _resolve_all_generators(args.generators)
-    results = execute_generators(
-        output_folder=args.output,
-        generators=resolved_generators,
-        rng=rng,
-        pipeline_parameters=pipeline_parameters,
-    )
+    try:
+        results = execute_generators(
+            output_folder=args.output,
+            generators=resolved_generators,
+            rng=rng,
+            pipeline_parameters=pipeline_parameters,
+        )
+    except PlacementExhausted as exc:
+        failure = {
+            "seed": hex(seed),
+            "status": "FAIL",
+            "group": exc.group,
+            "attempts": exc.attempts,
+        }
+        with open(args.output / "layout_generation_failure.json", "w") as f:
+            json.dump(failure, f, indent=2)
+        logger.error("%s", exc)
+        raise SystemExit(1) from exc
     exports = {}
     for d in results.get("exports", []):
         for k, v in d.items():
@@ -945,6 +968,8 @@ def _main():  # noqa: C901
     }
     if validation is not None:
         metadata["layout_validation"] = validation
+    if results.get("seating_attempts") is not None:
+        metadata["seating_attempts"] = results["seating_attempts"]
     tv_viewing_checks = results.get("tv_viewing_checks")
     tv_viewing_failed = False
     if tv_viewing_checks is not None:
