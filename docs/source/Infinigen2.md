@@ -148,3 +148,24 @@ log. The batch writes per-seed exit status and elapsed time to `batch.json` and
 returns a nonzero exit status if any seed fails. The Linux memory measurement
 samples the combined resident set of active generator processes. Choose
 `--threads` to override the CPU thread budget per worker.
+
+### Asset provenance and distribution
+
+Infinigen2 generates room layouts independently. Semantic JSON can be read
+with a standard JSON parser in another process. External GLB references can
+point to separately supplied assets. Record the source, license and customer
+redistribution rights of every imported model, embedded texture and locked
+scene component before including it in a commercial catalog.
+
+Run the installed-runtime notice inventory in the exact environment being
+reviewed.
+
+```bash
+python scripts/audit_v2_licenses.py /path/to/new-audit-directory
+```
+
+The generated index records direct and transitive Python requirements and
+copies the notices found in their installed distributions. Review native and
+system dependencies and the distribution contents of the production image
+alongside that index. Keep the Infinigen BSD-3-Clause notice and the applicable
+third-party notices with distributed copies.
