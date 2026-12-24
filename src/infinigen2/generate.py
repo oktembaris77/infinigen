@@ -228,6 +228,8 @@ def get_parser():
 
     parser.add_argument("--mixed-office", action="store_true", help="Require a desk workspace in the living room")
 
+    parser.add_argument("--object-controls", type=Path, help="JSON object counts and source .blend locks")
+
     parser.add_argument(
         "--displacement_mode",
         type=str,
@@ -428,7 +430,17 @@ def _record_scene_object_identity(return_data: dict) -> list[dict[str, str | boo
         for obj in objects
     }
     objects = sorted(visible | colliders, key=lambda o: o.name)
-    identities = {obj.name: f"obj-{i:06d}" for i, obj in enumerate(objects, 1)}
+    locked = {obj: obj.get("infinigen_locked_id") for obj in objects if obj.get("infinigen_locked_id")}
+    if locked:
+        reserved = set(locked.values())
+        available = (
+            key for i in itertools.count(1) if (key := f"obj-{i:06d}") not in reserved
+        )
+        identities = {
+            obj.name: locked[obj] if obj in locked else next(available) for obj in objects
+        }
+    else:
+        identities = {obj.name: f"obj-{i:06d}" for i, obj in enumerate(objects, 1)}
     records = []
     for obj in objects:
         collider_only = obj not in visible
@@ -455,6 +467,8 @@ def _record_scene_object_identity(return_data: dict) -> list[dict[str, str | boo
             "is_collider": obj in colliders,
             "collider_only": collider_only,
         }
+        if obj in locked:
+            record["locked"] = True
         support = obj.get("infinigen_support_name")
         if support in identities:
             support_id = identities[support]
@@ -944,6 +958,7 @@ def _main():  # noqa: C901
         or args.dining_access
         or args.bathroom_access
         or args.mixed_office
+        or args.object_controls is not None
     ):
         parser.error("Layout checks require generated scene geometry")
 
@@ -1041,6 +1056,20 @@ def _main():  # noqa: C901
         return
 
     resolved_generators = _resolve_all_generators(args.generators)
+    controls = None
+    if args.object_controls is not None:
+        from infinigen2.scenes.placement.object_controls import (
+            ObjectControlError,
+            apply_object_controls,
+            read_object_controls,
+        )
+
+        if any(category == "Exporter" for _, category, _ in resolved_generators):
+            parser.error("--object-controls currently supports saving .blend scenes without exporters")
+        try:
+            controls = read_object_controls(args.object_controls)
+        except (OSError, ValueError) as exc:
+            parser.error(f"Invalid object controls: {exc}")
     for option, requested, parameter in (
         ("--room-shape", args.room_shape, "room_shape"),
         ("--openings", args.openings, "opening_specs"),
@@ -1078,8 +1107,21 @@ def _main():  # noqa: C901
             exports.setdefault(k, []).extend(v)
     generator_times = results.get("generator_times", {})
     scene_objects = _record_scene_object_identity(results)
+    if controls is not None:
+        try:
+            apply_object_controls(results, scene_objects, controls)
+        except ObjectControlError as exc:
+            failure = {"seed": hex(seed), "status": "FAIL", "reason": str(exc)}
+            with open(args.output / "object_control_failure.json", "w") as f:
+                json.dump(failure, f, indent=2)
+            logger.error("%s", exc)
+            raise SystemExit(1) from exc
+        scene_objects = _record_scene_object_identity(results)
     validation = quality = None
-    if args.validate_layout or args.score_layout or args.bathroom_access or args.mixed_office:
+    if (
+        args.validate_layout or args.score_layout or args.bathroom_access
+        or args.mixed_office or controls is not None
+    ):
         validation, quality = _evaluate_layout(
             results,
             score=args.score_layout,
@@ -1087,7 +1129,11 @@ def _main():  # noqa: C901
             scene_objects=scene_objects,
         )
     assessment = quality if quality is not None else validation
-    quality_failed = args.score_layout and assessment is not None and assessment["status"] == "FAIL"
+    quality_failed = (
+        (args.score_layout or controls is not None)
+        and assessment is not None
+        and assessment["status"] == "FAIL"
+    )
 
     if args.save_blend and not quality_failed:
         bake_shared_modifier_prefixes(results["objects"])
