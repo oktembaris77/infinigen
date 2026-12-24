@@ -224,6 +224,8 @@ def get_parser():
 
     parser.add_argument("--dining-access", action="store_true", help="Preserve dining chair pullback space")
 
+    parser.add_argument("--bathroom-access", action="store_true", help="Place an accessible bath or shower")
+
     parser.add_argument(
         "--displacement_mode",
         type=str,
@@ -649,6 +651,7 @@ def _unpack_scene(result, data: dict):
         data["configured_openings"] = getattr(result, "configured_openings", ())
         data["opening_walls"] = getattr(result, "opening_walls", ())
         data["kitchen_equipped"] = getattr(result, "kitchen_equipped", False)
+        data["bathroom_requires_wet_area"] = getattr(result, "bathroom_requires_wet_area", False)
     data["cameras"] += getattr(result, "cameras", [])
     data["lights"] += getattr(result, "lights", [])
     if getattr(result, "environment", None) is not None:
@@ -709,6 +712,12 @@ def _evaluate_layout(
 
     groups = data.get("semantic_objects", {})
     boundary_rings = data.get("boundary_rings")
+    if "bathroom_furniture" in groups:
+        from infinigen2.scenes.placement.bathroom_validation import validate_bathroom
+
+        return validate_bathroom(
+            groups, data.get("colliders"), require_wet_area=data.get("bathroom_requires_wet_area", False)
+        ), None
     if "dining_furniture" in groups:
         from infinigen2.scenes.placement.dining_validation import validate_diningroom
 
@@ -919,6 +928,7 @@ def _main():  # noqa: C901
         or args.bedroom_access
         or args.equip_kitchen
         or args.dining_access
+        or args.bathroom_access
     ):
         parser.error("Layout checks require generated scene geometry")
 
@@ -1000,6 +1010,7 @@ def _main():  # noqa: C901
         enforce_bedroom_access=args.bedroom_access,
         equip_kitchen=args.equip_kitchen,
         dining_access=args.dining_access,
+        bathroom_access=args.bathroom_access,
     )
 
     if args.trace is not None:
@@ -1020,6 +1031,7 @@ def _main():  # noqa: C901
         ("--bedroom-access", args.bedroom_access or None, "enforce_bedroom_access"),
         ("--equip-kitchen", args.equip_kitchen or None, "equip_kitchen"),
         ("--dining-access", args.dining_access or None, "dining_access"),
+        ("--bathroom-access", args.bathroom_access or None, "bathroom_access"),
     ):
         if requested is not None and not any(
             parameter in inspect.signature(func).parameters for _, _, func in resolved_generators
@@ -1050,7 +1062,7 @@ def _main():  # noqa: C901
     generator_times = results.get("generator_times", {})
     scene_objects = _record_scene_object_identity(results)
     validation = quality = None
-    if args.validate_layout or args.score_layout:
+    if args.validate_layout or args.score_layout or args.bathroom_access:
         validation, quality = _evaluate_layout(
             results,
             score=args.score_layout,

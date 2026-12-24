@@ -125,6 +125,7 @@ class RoomResult(NamedTuple):
     configured_openings: tuple[dict, ...] = ()
     opening_walls: tuple[dict, ...] = ()
     kitchen_equipped: bool = False
+    bathroom_requires_wet_area: bool = False
 
 
 @pf.tracer.grammar
@@ -1332,6 +1333,7 @@ def room_bathroom_rand(
     dimensions: pf.Vector | None = None,
     frame_start: int = 1,
     frame_end: int = 1,
+    bathroom_access: bool = False,
 ) -> RoomResult:
     (
         rng_dimensions,
@@ -1358,6 +1360,15 @@ def room_bathroom_rand(
         colliders=room.colliders,
     )
     colliders = bathroom_setup.colliders
+    showers, shower_clearances = [], []
+    if bathroom_access and not bathroom_setup.named_objects["bathtub"]:
+        from infinigen2.scenes.room.shower_setup import place_shower
+
+        lo, hi = pf.ops.attr.bbox_min_max(room.floor, global_coords=True)
+        showers, shower_clearances = place_shower(
+            rng.spawn(1)[0], room.wall_planes, colliders, shapely.box(*lo[:2], *hi[:2])
+        )
+        colliders = _with_objects(colliders, showers + shower_clearances)
     storage_objects = []
     storage_containers = []
     wall_setup_supports = []
@@ -1367,20 +1378,20 @@ def room_bathroom_rand(
         storage_setup = wall_storage_setup_rand(
             rng_storage_setup,
             wall_planes=room.wall_planes,
-            colliders=bathroom_setup.colliders,
+            colliders=colliders,
         )
         storage_objects = storage_setup.all_objects
         storage_containers = storage_setup.storage_containers
         wall_setup_supports = storage_setup.supports
         storage_storages = storage_setup.storages
         colliders = storage_setup.colliders
-    furniture = bathroom_setup.all_objects + storage_objects
+    furniture = bathroom_setup.all_objects + storage_objects + showers
 
     containers = (
         room.storage_containers + bathroom_setup.storage_containers + storage_containers
     )
     supports = room.supports + bathroom_setup.supports + wall_setup_supports
-    clearances = bathroom_setup.temporary_objects
+    clearances = bathroom_setup.temporary_objects + shower_clearances
     storages = room.storages + bathroom_setup.storages + storage_storages
     rng_surface, rng_collection_primitives, rng_small = rng_decor.spawn(3)
     collection_primitives = decoration_collection_primitives_rand(
@@ -1430,6 +1441,14 @@ def room_bathroom_rand(
         supports=supports,
         storages=storages,
         wall_planes=room.wall_planes,
+        bathroom_requires_wet_area=bathroom_access,
+        semantic_objects={
+            **(room.semantic_objects or {}),
+            "bathroom_furniture": furniture,
+            **bathroom_setup.named_objects,
+            "shower": showers,
+            "decoration": all_objects[len(room.all_objects) + len(furniture):],
+        },
     )
 
 
