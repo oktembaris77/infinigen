@@ -45,7 +45,7 @@ from infinigen2.scenes.room.sofa_setup import (
     sofa_setup_wall_rand,
     tv_setup_wall_rand,
 )
-from infinigen2.scenes.room.tv_viewing import tv_view_score, viewing_blockers
+from infinigen2.scenes.room.tv_viewing import audit_tv_viewing
 from infinigen2.scenes.room.wall_base import (
     ROOM_SUBSURF_LEVELS,
     WallResult,
@@ -621,6 +621,7 @@ def room_livingroom_rand(
     require_tv_viewing: bool = False,
     retry_livingroom: bool = False,
     clutter_level: int | None = None,
+    score_layout: bool = False,
 ) -> RoomResult:
     (
         rng_dimensions,
@@ -813,24 +814,18 @@ def room_livingroom_rand(
         )
 
     tv_viewing_checks = None
-    if require_tv_viewing:
-        tv_viewing_checks = []
-        for setup in tv_setups:
-            viewers = []
-            for sofa in sofa_setup.sofas:
-                blockers = viewing_blockers(
-                    sofa, small_result.colliders, (*clearance_helpers, setup.tv)
-                )
-                score = tv_view_score(sofa, setup.tv, setup.screen_diagonal, blockers)
-                if score is not None:
-                    viewers.append(sofa.mesh.item().name)
-            tv_viewing_checks.append(
-                {
-                    "tv": setup.tv.item().name,
-                    "viewers": viewers,
-                    "status": "PASS" if viewers else "FAIL",
-                }
+    if require_tv_viewing or score_layout:
+        tv_viewing_checks = [
+            audit_tv_viewing(
+                sofa_setup.sofas,
+                setup.tv,
+                setup.screen_diagonal,
+                small_result.colliders,
+                clearance_helpers,
+                include_score=score_layout,
             )
+            for setup in tv_setups
+        ]
 
     return RoomResult(
         all_objects=small_result.all_objects,

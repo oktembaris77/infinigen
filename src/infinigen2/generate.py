@@ -194,6 +194,12 @@ def get_parser():
     )
 
     parser.add_argument(
+        "--score-layout",
+        action="store_true",
+        help="Report required layout checks and a separate living-room preference score",
+    )
+
+    parser.add_argument(
         "--displacement_mode",
         type=str,
         choices=[m.name for m in DisplacementMode],
@@ -667,6 +673,24 @@ def _unpack_by_category(category: str, result, data: dict):
             raise ValueError(f"Unknown category: {category}")
 
 
+def _evaluate_layout(
+    data: dict, *, score: bool, clutter_level: int | None, scene_objects: list
+) -> tuple[dict, dict | None]:
+    from infinigen2.scenes.placement.validation import validate_livingroom
+
+    groups = data.get("semantic_objects", {})
+    validation = validate_livingroom(groups, data.get("colliders"))
+    if not score:
+        return validation, None
+
+    from infinigen2.scenes.placement.quality import score_livingroom
+
+    quality = score_livingroom(
+        validation, groups, data.get("tv_viewing_checks"), scene_objects, clutter_level
+    )
+    return validation, quality
+
+
 def _finalize_before_export(
     pipeline_parameters: dict, objects: list[pf.MeshObject]
 ) -> None:
@@ -713,6 +737,17 @@ def execute_generators(
         start_time = time.perf_counter()
 
         logger.info(f"Executing {generator_str} as {generator_func.__name__}")
+
+        if category == "Exporter" and pipeline_parameters.get("score_layout"):
+            _, quality = _evaluate_layout(
+                data,
+                score=True,
+                clutter_level=pipeline_parameters.get("clutter_level"),
+                scene_objects=_record_scene_object_identity(data),
+            )
+            if quality["status"] == "FAIL":
+                logger.error("Skipping exports because required layout quality checks failed")
+                break
 
         if category == "Exporter" and not realized:
             _finalize_before_export(pipeline_parameters, data["objects"])
@@ -831,6 +866,7 @@ def _main():  # noqa: C901
         or args.require_tv_viewing
         or args.retry_livingroom
         or args.clutter_level is not None
+        or args.score_layout
     ):
         parser.error("Layout checks require generated scene geometry")
 
@@ -897,6 +933,7 @@ def _main():  # noqa: C901
         require_tv_viewing=args.require_tv_viewing,
         retry_livingroom=args.retry_livingroom,
         clutter_level=args.clutter_level,
+        score_layout=args.score_layout,
     )
 
     if args.trace is not None:
@@ -935,15 +972,17 @@ def _main():  # noqa: C901
             exports.setdefault(k, []).extend(v)
     generator_times = results.get("generator_times", {})
     scene_objects = _record_scene_object_identity(results)
-    validation = None
-    if args.validate_layout:
-        from infinigen2.scenes.placement.validation import validate_livingroom
-
-        validation = validate_livingroom(
-            results.get("semantic_objects", {}), results.get("colliders")
+    validation = quality = None
+    if args.validate_layout or args.score_layout:
+        validation, quality = _evaluate_layout(
+            results,
+            score=args.score_layout,
+            clutter_level=args.clutter_level,
+            scene_objects=scene_objects,
         )
+    quality_failed = quality is not None and quality["status"] == "FAIL"
 
-    if args.save_blend:
+    if args.save_blend and not quality_failed:
         bake_shared_modifier_prefixes(results["objects"])
         for l in [
             bpy.data.objects,
@@ -1002,6 +1041,8 @@ def _main():  # noqa: C901
             "status": viewing_status if tv_viewing_checks else "N/A",
             "checks": tv_viewing_checks,
         }
+    if quality is not None:
+        metadata["layout_quality"] = quality
     with open(args.output / "metadata.json", "w") as f:
         json.dump(metadata, f, indent=2)
 
@@ -1009,7 +1050,11 @@ def _main():  # noqa: C901
         for f in frames:
             print(f)
 
-    if tv_viewing_failed or (validation is not None and validation["status"] == "FAIL"):
+    if (
+        quality_failed
+        or tv_viewing_failed
+        or (validation is not None and validation["status"] == "FAIL")
+    ):
         raise SystemExit(1)
 
 

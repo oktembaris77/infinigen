@@ -70,3 +70,29 @@ def viewing_blockers(
     return ccol.collision_set(
         [obj for obj in colliders.objs if obj.item() not in ignored], cache=colliders
     )
+
+
+def audit_tv_viewing(
+    sofas: list[SofaResult],
+    tv: pf.MeshObject,
+    diagonal: float,
+    colliders: ccol.CollisionSet,
+    clearance_helpers: tuple[pf.MeshObject, ...],
+    include_score: bool,
+) -> dict:
+    viewers = []
+    scores = []
+    for sofa in sofas:
+        blockers = viewing_blockers(sofa, colliders, (*clearance_helpers, tv))
+        score = tv_view_score(sofa, tv, diagonal, blockers)
+        if score is not None:
+            viewers.append(sofa.mesh.item().name)
+            scores.append(score)
+    check = {
+        "tv": tv.item().name,
+        "viewers": viewers,
+        "status": "PASS" if viewers else "FAIL",
+    }
+    if include_score and scores:
+        check["preference_score"] = max(scores) / 2
+    return check
