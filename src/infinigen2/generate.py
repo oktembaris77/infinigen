@@ -74,6 +74,13 @@ def _parse_seed(value: str) -> int:
     return int(value, 0)
 
 
+def _parse_clutter_level(value: str) -> int:
+    level = int(value)
+    if not 0 <= level <= 100:
+        raise argparse.ArgumentTypeError("clutter level must be between 0 and 100")
+    return level
+
+
 def get_parser():
     """Get the argument parser for the infinigen2 generate command."""
     parser = argparse.ArgumentParser()
@@ -178,6 +185,12 @@ def get_parser():
         "--retry-livingroom",
         action="store_true",
         help="Retry the living-room seating and optional TV as a group",
+    )
+
+    parser.add_argument(
+        "--clutter-level",
+        type=_parse_clutter_level,
+        help="Adjust supported living-room decoration density from 0 to 100",
     )
 
     parser.add_argument(
@@ -379,8 +392,10 @@ def _record_scene_object_identity(return_data: dict) -> list[dict[str, str | boo
         for category, objects in return_data.get("semantic_objects", {}).items()
         for obj in objects
     }
+    objects = sorted(visible | colliders, key=lambda o: o.name)
+    identities = {obj.name: f"obj-{i:06d}" for i, obj in enumerate(objects, 1)}
     records = []
-    for index, obj in enumerate(sorted(visible | colliders, key=lambda o: o.name), 1):
+    for obj in objects:
         collider_only = obj not in visible
         category = "collider" if collider_only else categories.get(obj)
         if category is None:
@@ -393,20 +408,24 @@ def _record_scene_object_identity(return_data: dict) -> list[dict[str, str | boo
                 obj.type, "unknown"
             )
 
-        instance_id = f"obj-{index:06d}"
+        instance_id = identities[obj.name]
         obj["infinigen_instance_id"] = instance_id
         obj["infinigen_semantic_category"] = category
         obj["infinigen_is_collider"] = obj in colliders
         obj["infinigen_collider_only"] = collider_only
-        records.append(
-            {
-                "instance_id": instance_id,
-                "object_name": obj.name,
-                "category": category,
-                "is_collider": obj in colliders,
-                "collider_only": collider_only,
-            }
-        )
+        record = {
+            "instance_id": instance_id,
+            "object_name": obj.name,
+            "category": category,
+            "is_collider": obj in colliders,
+            "collider_only": collider_only,
+        }
+        support = obj.get("infinigen_support_name")
+        if support in identities:
+            support_id = identities[support]
+            record["support_instance_id"] = support_id
+            obj["infinigen_support_instance_id"] = support_id
+        records.append(record)
     return records
 
 
@@ -808,7 +827,10 @@ def _main():  # noqa: C901
         return
 
     if args.trace is not None and (
-        args.validate_layout or args.require_tv_viewing or args.retry_livingroom
+        args.validate_layout
+        or args.require_tv_viewing
+        or args.retry_livingroom
+        or args.clutter_level is not None
     ):
         parser.error("Layout checks require generated scene geometry")
 
@@ -874,6 +896,7 @@ def _main():  # noqa: C901
         camera_indices=args.cameras,
         require_tv_viewing=args.require_tv_viewing,
         retry_livingroom=args.retry_livingroom,
+        clutter_level=args.clutter_level,
     )
 
     if args.trace is not None:

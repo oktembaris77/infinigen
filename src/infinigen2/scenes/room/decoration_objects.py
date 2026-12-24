@@ -43,6 +43,7 @@ __all__ = [
     "container_faces",
     "decoration_collection_primitives_and_real_rand",
     "decoration_collection_primitives_rand",
+    "decoration_collection_real_rand",
     "decorate_floor_objects_rand",
     "decorate_surface_objects_rand",
     "decoration_smallobj_rand",
@@ -387,6 +388,7 @@ def _bake_and_filter(
     parent: pf.MeshObject,
     templates: list[pf.MeshObject],
     colliders: ccol.CollisionSet,
+    require_support: bool = False,
 ) -> tuple[list[pf.MeshObject], ccol.CollisionSet]:
     """Realize instances into world space (the geonode ran in parent-local space)
     and drop any that collide with already-placed geometry."""
@@ -397,9 +399,18 @@ def _bake_and_filter(
             parent.item().matrix_world @ alias.item().matrix_world
         )
         alias.item().name = _smallobj_label(alias.item().data.name)
-    kept, colliders = keep_non_colliding(instances, colliders, key=lambda o: o)
+    candidates = instances
+    if require_support:
+        support = ccol.collision_set([parent], cache=colliders)
+        candidates = [
+            obj for obj in instances if bbox_face_grounded(obj, support, "bottom", 0.012)
+        ]
+    kept, colliders = keep_non_colliding(candidates, colliders, key=lambda o: o)
+    if require_support:
+        for obj in kept:
+            obj.item()["infinigen_support_name"] = parent.item().name
     logger.debug(
-        "small objects on %s (z=%.2f): placed %d, kept %d, dropped %d by collision",
+        "small objects on %s (z=%.2f): placed %d, kept %d, rejected %d",
         parent.item().name,
         parent.item().matrix_world.translation.z,
         len(instances),
@@ -418,6 +429,8 @@ def _scatter_on_target(
     spacing_factor: float | None = None,
     scatter_func: Callable = _smallobj_scatter,
     max_per_area: float | None = None,
+    density_scale: float = 1.0,
+    require_support: bool = False,
 ) -> tuple[list[pf.MeshObject], ccol.CollisionSet]:
     """spacing_factor scales the Poisson min-distance by the object footprint:
     None randomizes it (sparse, objects never touch); 0 packs them (collision cull
@@ -435,7 +448,7 @@ def _scatter_on_target(
         density = pf.random.clip_gaussian(rng, 1.5, 0.5, 0.0, 2.5)
     if max_per_area is None:
         max_per_area = pf.random.uniform(rng, 8.0, 25.0)
-    point_density = min(density / typ**2, max_per_area)
+    point_density = density_scale * min(density / typ**2, max_per_area)
 
     geometry = scatter_func(
         parent=parent,
@@ -452,7 +465,7 @@ def _scatter_on_target(
             id=pf.nodes.geo.input_index(),
         ),
     )
-    return _bake_and_filter(geometry, parent, list(child), colliders)
+    return _bake_and_filter(geometry, parent, list(child), colliders, require_support)
 
 
 def _row_on_target(
@@ -562,6 +575,15 @@ def decoration_collection_primitives_and_real_rand(rng: pf.RNG) -> pf.Collection
     rng_count, rng_meshes = rng.spawn(2)
     n_pool = int(pf.random.randint(rng_count, 8, 17))
     results = [decoration_smallobj_rand(r) for r in rng_meshes.spawn(n_pool)]
+    return _decoration_collection(results)
+
+
+def decoration_collection_real_rand(rng: pf.RNG) -> pf.Collection:
+    """A pool of recognizable small objects for hard furniture surfaces."""
+    assets = (bowl.bowl_rand, vase.cup_rand, plant_pot.plant_pot_small_rand)
+    results = [
+        assets[i % len(assets)](asset_rng) for i, asset_rng in enumerate(rng.spawn(9))
+    ]
     return _decoration_collection(results)
 
 
@@ -676,6 +698,8 @@ def scatter_small_objects_on_containers(
     fraction: float | None = None,
     spacing_factor: float | None = None,
     inter_object_collide: bool = True,
+    density_scale: float = 1.0,
+    require_support: bool = False,
 ) -> tuple[list[pf.MeshObject], ccol.CollisionSet]:
     """Scatter on recessed upward faces, drawing a collection when omitted."""
     rng_fraction, rng_place, rng_collection, rng_max_per_area = rng.spawn(4)
@@ -688,6 +712,8 @@ def scatter_small_objects_on_containers(
         _scatter_on_target,
         density=density,
         spacing_factor=spacing_factor,
+        density_scale=density_scale,
+        require_support=require_support,
         scatter_func=_smallobj_scatter_containers,
         max_per_area=max_per_area,
     )
@@ -710,6 +736,8 @@ def scatter_small_objects_on_support_tops(
     density: float | None = None,
     fraction: float | None = None,
     inter_object_collide: bool = True,
+    density_scale: float = 1.0,
+    require_support: bool = False,
 ) -> tuple[list[pf.MeshObject], ccol.CollisionSet]:
     """Scatter on topmost upward faces, drawing a collection when omitted."""
     rng_fraction, rng_place, rng_collection = rng.spawn(3)
@@ -721,6 +749,8 @@ def scatter_small_objects_on_support_tops(
         _scatter_on_target,
         density=density,
         spacing_factor=None,
+        density_scale=density_scale,
+        require_support=require_support,
         scatter_func=_smallobj_scatter_support_tops,
     )
     return _place_on_targets(
@@ -914,10 +944,11 @@ def decorate_floor_objects_rand(
     wall_planes: list[pf.MeshObject],
     storage: list[pf.MeshObject] | None = None,
     collection: list[MeshResult] | None = None,
+    max_objects: int | None = None,
 ) -> DecorationObjectsResult:
     rng_count, rng_collection, rng_place = rng.spawn(3)
     if collection is None:
-        count = int(pf.random.randint(rng_count, 0, 5))
+        count = int(pf.random.randint(rng_count, 0, 5)) if max_objects is None else max_objects
         collection = _sample_floor_collection(rng_collection, count)
 
     floor_colliders = ccol.collision_set([floor])
@@ -956,6 +987,9 @@ def decorate_floor_objects_rand(
         kept, colliders = keep_non_colliding([result], colliders)
         kept_results.extend(kept)
     meshes = [result.mesh for result in kept_results]
+    if max_objects is not None:
+        for mesh in meshes:
+            mesh.item()["infinigen_support_name"] = floor.item().name
     lights = [result.light for result in kept_results if hasattr(result, "light")]
     return DecorationObjectsResult(
         all_objects=objects + meshes,
@@ -968,8 +1002,11 @@ def _place_surface_decoration(
     rng: pf.RNG,
     child: MeshResult,
     parents: list[pf.MeshObject],
+    track_support: bool = False,
 ) -> None:
     parent = rng.choice(list(parents))
+    if track_support:
+        child.mesh.item()["infinigen_support_name"] = parent.item().name
     bbox_min, bbox_max = pf.ops.attr.bbox_min_max(parent, global_coords=True)
     dimensions = bbox_max - bbox_min
 
@@ -994,6 +1031,7 @@ def decorate_surface_objects_rand(
     support_tops: list[pf.MeshObject] | None = None,
     storages: list[pf.MeshObject] | None = None,
     collection: list[MeshResult] | None = None,
+    max_objects: int | None = None,
 ) -> DecorationObjectsResult:
     support_tops = [] if support_tops is None else support_tops
     storages = support_tops if storages is None else storages
@@ -1004,7 +1042,7 @@ def decorate_surface_objects_rand(
 
     rng_count, rng_collection, rng_place = rng.spawn(3)
     if collection is None:
-        count = int(pf.random.randint(rng_count, 0, 5))
+        count = int(pf.random.randint(rng_count, 0, 5)) if max_objects is None else max_objects
         collection = _sample_surface_collection(rng_collection, count)
 
     support_colliders = ccol.collision_set(parents, cache=colliders)
@@ -1026,6 +1064,7 @@ def decorate_surface_objects_rand(
             attempts=5,
             accept_fn=fully_supported,
             parents=parents,
+            track_support=max_objects is not None,
         )
         kept, colliders = keep_non_colliding([result], colliders)
         kept_results.extend(kept)

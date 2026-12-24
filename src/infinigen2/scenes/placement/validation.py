@@ -79,6 +79,37 @@ def _seating_relationship_checks(
     return checks
 
 
+def _decoration_support_checks(
+    groups: dict[str, list[pf.MeshObject]], colliders: ccol.CollisionSet | None
+) -> list[LayoutCheck]:
+    excluded = {obj.item() for key in ("sofa", "rug") for obj in groups.get(key, [])}
+    supports = {
+        obj.item().name: obj
+        for obj in (() if colliders is None else colliders.objs)
+        if obj.item() not in excluded
+    }
+    support_sets = {}
+    checks = []
+    for category in ("floor_decoration", "surface_decoration", "small_clutter"):
+        for obj in groups.get(category, []):
+            name = obj.item().get("infinigen_support_name")
+            support = supports.get(name)
+            grounded = False
+            if support is not None and support.item() != obj.item():
+                if name not in support_sets:
+                    support_sets[name] = ccol.collision_set([support], cache=colliders)
+                grounded = bbox_face_grounded(
+                    obj, support_sets[name], "bottom", SUPPORT_TOLERANCE
+                )
+            objects = [obj.item().name] if name is None else [obj.item().name, name]
+            checks.append(
+                LayoutCheck(
+                    "decoration_support", "PASS" if grounded else "FAIL", objects
+                )
+            )
+    return checks
+
+
 def validate_livingroom(
     groups: dict[str, list[pf.MeshObject]], colliders: ccol.CollisionSet | None
 ) -> dict:
@@ -151,6 +182,7 @@ def validate_livingroom(
             doorway,
         )
     checks.extend(_seating_relationship_checks(groups))
+    checks.extend(_decoration_support_checks(groups, colliders))
     for rule in (
         "inside_floor_outline",
         "floor_support",
@@ -162,6 +194,7 @@ def validate_livingroom(
         "coffee_table_reach",
         "rug_in_front",
         "coffee_table_rug_center",
+        "decoration_support",
     ):
         if not any(check.rule == rule for check in checks):
             checks.append(LayoutCheck(rule, "N/A", []))

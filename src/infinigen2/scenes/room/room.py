@@ -22,6 +22,7 @@ from infinigen2.scenes.room.decoration_objects import (
     decorate_surface_objects_rand,
     decoration_collection_primitives_and_real_rand,
     decoration_collection_primitives_rand,
+    decoration_collection_real_rand,
     scatter_small_objects_on_containers,
     scatter_small_objects_on_support_tops,
 )
@@ -574,6 +575,43 @@ def decorate_room_small_objects_rand(
     return DecorationObjectsResult(objects + placed, [], colliders)
 
 
+def _decorate_hard_surface_clutter(
+    rng: pf.RNG,
+    objects: list[pf.MeshObject],
+    colliders: ccol.CollisionSet,
+    containers: list[pf.MeshObject],
+    support_tops: list[pf.MeshObject],
+    excluded: list[pf.MeshObject],
+    clutter_level: int,
+) -> DecorationObjectsResult:
+    if clutter_level == 0:
+        return DecorationObjectsResult(objects, [], colliders)
+
+    unavailable = {obj.item() for obj in excluded}
+    rng_pool, rng_surface, rng_recess = rng.spawn(3)
+    pool = decoration_collection_real_rand(rng_pool)
+    scale = clutter_level / 100
+    surface, colliders = scatter_small_objects_on_support_tops(
+        rng_surface,
+        [obj for obj in support_tops if obj.item() not in unavailable],
+        colliders,
+        collection=pool,
+        fraction=1.0,
+        density_scale=scale,
+        require_support=True,
+    )
+    recessed, colliders = scatter_small_objects_on_containers(
+        rng_recess,
+        [obj for obj in containers if obj.item() not in unavailable],
+        colliders,
+        collection=pool,
+        fraction=1.0,
+        density_scale=scale,
+        require_support=True,
+    )
+    return DecorationObjectsResult(objects + surface + recessed, [], colliders)
+
+
 @pf.tracer.grammar
 def room_livingroom_rand(
     rng: pf.RNG,
@@ -582,6 +620,7 @@ def room_livingroom_rand(
     frame_end: int = 1,
     require_tv_viewing: bool = False,
     retry_livingroom: bool = False,
+    clutter_level: int | None = None,
 ) -> RoomResult:
     (
         rng_dimensions,
@@ -704,6 +743,9 @@ def room_livingroom_rand(
         + desk_storages
         + storage_setup.storages
     )
+    if clutter_level is not None and not 0 <= clutter_level <= 100:
+        raise ValueError("clutter_level must be in 0–100")
+    max_decoration = None if clutter_level is None else (clutter_level + 24) // 25
     rng_floor, rng_surface, rng_small = rng_decor.spawn(3)
     floor_result = decorate_floor_objects_rand(
         rng_floor,
@@ -712,6 +754,7 @@ def room_livingroom_rand(
         floor=room.floor,
         wall_planes=room.wall_planes,
         storage=supports,
+        max_objects=max_decoration,
     )
     surface_result = decorate_surface_objects_rand(
         rng_surface,
@@ -719,15 +762,27 @@ def room_livingroom_rand(
         colliders=floor_result.colliders,
         support_tops=supports,
         storages=storages,
+        max_objects=max_decoration,
     )
-    small_result = decorate_room_small_objects_rand(
-        rng_small,
-        objects=surface_result.all_objects,
-        colliders=surface_result.colliders,
-        containers=storage_containers,
-        support_tops=supports,
-        storages=storages,
-    )
+    if clutter_level is None:
+        small_result = decorate_room_small_objects_rand(
+            rng_small,
+            objects=surface_result.all_objects,
+            colliders=surface_result.colliders,
+            containers=storage_containers,
+            support_tops=supports,
+            storages=storages,
+        )
+    else:
+        small_result = _decorate_hard_surface_clutter(
+            rng_small,
+            surface_result.all_objects,
+            surface_result.colliders,
+            storage_containers,
+            supports,
+            [sofa.mesh for sofa in sofa_setup.sofas] + sofa_setup.rugs,
+            clutter_level,
+        )
 
     furnished_count = len(room.all_objects) + len(furniture)
     semantic_objects = {
@@ -744,6 +799,12 @@ def room_livingroom_rand(
         "tv_stand": tv_storages,
         "storage": storage_setup.storages,
     }
+    if clutter_level is not None:
+        semantic_objects.update(
+            floor_decoration=floor_result.all_objects[furnished_count:],
+            surface_decoration=surface_result.all_objects[len(floor_result.all_objects):],
+            small_clutter=small_result.all_objects[len(surface_result.all_objects):],
+        )
     if desk_setup is not None:
         semantic_objects.update(
             desk=[desk_setup.desk],
