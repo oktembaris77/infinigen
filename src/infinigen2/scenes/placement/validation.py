@@ -10,6 +10,13 @@ import shapely
 
 from infinigen2.scenes.house.floor_plan import PolygonRings, house_room_polygon
 from infinigen2.scenes.placement import collision as ccol
+from infinigen2.scenes.placement.polygon_clearance import (
+    audit_polygon_passage,
+    world_footprint,
+)
+from infinigen2.scenes.placement.polygon_clearance import (
+    footprint_inside as footprint_inside,
+)
 from infinigen2.scenes.room.seating_relationships import (
     coffee_table_centered_on_rug,
     coffee_table_reachable,
@@ -18,7 +25,6 @@ from infinigen2.scenes.room.seating_relationships import (
 )
 from infinigen2.scenes.setup_utils import bbox_face_grounded
 
-BOUNDARY_TOLERANCE = 0.01
 SUPPORT_TOLERANCE = 0.03
 
 
@@ -27,14 +33,6 @@ class LayoutCheck:
     rule: str
     status: Literal["PASS", "FAIL", "N/A"]
     objects: list[str]
-
-
-def footprint_inside(
-    room: shapely.Polygon, obj: pf.MeshObject, tolerance: float = BOUNDARY_TOLERANCE
-) -> bool:
-    corners = pf.ops.attr.bbox_corners(obj, global_coords=True)
-    footprint = shapely.MultiPoint(corners[:, :2]).convex_hull
-    return room.buffer(tolerance).covers(footprint)
 
 
 def center_supported(
@@ -190,6 +188,11 @@ def validate_livingroom(
         )
     checks.extend(_seating_relationship_checks(groups))
     checks.extend(_decoration_support_checks(groups, colliders))
+    passage = None
+    if boundary_rings is not None:
+        floor_objects = bulky + groups.get("floor_decoration", [])
+        passage = audit_polygon_passage(region, map(world_footprint, floor_objects))
+        record("polygon_passage", passage["status"] == "PASS", *floor_objects)
     for rule in (
         "inside_floor_outline",
         "floor_support",
@@ -208,4 +211,5 @@ def validate_livingroom(
     return {
         "status": "FAIL" if any(check.status == "FAIL" for check in checks) else "PASS",
         "checks": [asdict(check) for check in checks],
+        **({"passage": passage} if passage is not None else {}),
     }

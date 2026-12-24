@@ -5,6 +5,7 @@
 
 import functools
 import logging
+from collections.abc import Callable
 from typing import NamedTuple
 
 import procfunc as pf
@@ -39,6 +40,7 @@ def wall_storage_setup_rand(
     rng: pf.RNG,
     wall_planes: list[pf.MeshObject] | None = None,
     colliders: ccol.CollisionSet | None = None,
+    accept_layout: Callable[[pf.MeshObject, list[pf.MeshObject]], bool] | None = None,
 ) -> WallStorageSetupResult:
     standalone_walls: list[pf.MeshObject] = []
     if wall_planes is None:
@@ -58,12 +60,20 @@ def wall_storage_setup_rand(
     wall_margins = [pf.random.uniform(rngs[i], 0.03, 0.10) for i in range(n)]
     wall_colliders = ccol.collision_set(wall_planes)
     placed_storage = []
+    accepted_meshes = []
     for i in range(n):
         grounded = functools.partial(
             back_face_grounded,
             colliders=wall_colliders,
             margin=wall_margins[i],
         )
+        accept = grounded
+        if accept_layout is not None:
+
+            def accept_candidate(obj: pf.MeshObject, wall_check=grounded) -> bool:
+                return wall_check(obj) and accept_layout(obj, accepted_meshes)
+
+            accept = accept_candidate
         storage_obj = retry_place(
             rngs[i],
             storage[i],
@@ -72,10 +82,20 @@ def wall_storage_setup_rand(
             attempts=32,
             parents=wall_planes,
             margin=wall_margins[i],
-            accept_fn=grounded,
+            accept_fn=accept,
         )
-        placed_storage.append(storage_obj)
-    storage_objects, colliders = keep_non_colliding(placed_storage, colliders)
+        if accept_layout is None:
+            placed_storage.append(storage_obj)
+        elif storage_obj is not None:
+            placed_storage.append(storage_obj)
+            accepted_meshes.append(storage_obj.mesh)
+            colliders = ccol.collision_set(
+                [*colliders.objs, storage_obj.mesh], cache=colliders
+            )
+    if accept_layout is None:
+        storage_objects, colliders = keep_non_colliding(placed_storage, colliders)
+    else:
+        storage_objects = placed_storage
     logger.info(f"Placed {len(storage_objects)} storage objects out of {n} attempts")
     all_objects = standalone_walls + [r.mesh for r in storage_objects]
     storage_meshes = [r.mesh for r in storage_objects]

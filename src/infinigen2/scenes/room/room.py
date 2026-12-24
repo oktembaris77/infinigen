@@ -14,6 +14,11 @@ from infinigen2.objects import window
 from infinigen2.scenes.house.floor_plan import PolygonRings, house_room_polygon
 from infinigen2.scenes.house.room_outline import room_outline
 from infinigen2.scenes.placement import collision as ccol
+from infinigen2.scenes.placement.polygon_clearance import (
+    audit_polygon_passage,
+    footprint_inside,
+    world_footprint,
+)
 from infinigen2.scenes.room.bathroom_setup import bathroom_setup_rand
 from infinigen2.scenes.room.bed_setup import bed_setup_multi_rand, bed_setup_rand
 from infinigen2.scenes.room.ceiling_features import ceiling_feature_rand
@@ -43,6 +48,7 @@ from infinigen2.scenes.room.room_shape import (
 from infinigen2.scenes.room.skirting import skirting_rand
 from infinigen2.scenes.room.sofa_setup import (
     SofaSetupResult,
+    TVSetupResult,
     sofa_setup_centered_rand,
     sofa_setup_wall_rand,
     tv_setup_wall_rand,
@@ -654,6 +660,123 @@ def _decorate_hard_surface_clutter(
     return DecorationObjectsResult(objects + surface + recessed, [], colliders)
 
 
+
+def _polygon_seating_acceptor(region):
+    if region is None:
+        return None
+
+    def accept(sofas: SofaSetupResult, tvs: list[TVSetupResult]) -> bool:
+        visible = sofas.all_objects + [obj for tv in tvs for obj in tv.all_objects]
+        if not all(footprint_inside(region, obj) for obj in visible):
+            return False
+        elevated = {obj.item() for obj in sofas.throw_pillows + sofas.rugs}
+        elevated.update(tv.tv.item() for tv in tvs)
+        footprints = (world_footprint(obj) for obj in visible if obj.item() not in elevated)
+        return audit_polygon_passage(region, footprints)["status"] == "PASS"
+
+    return accept
+
+
+def _livingroom_seating(
+    rng: pf.RNG,
+    rng_sofa: pf.RNG,
+    rng_tv: pf.RNG,
+    room: RoomResult,
+    region,
+    clearance_helpers: tuple[pf.MeshObject, ...],
+    require_tv_viewing: bool,
+    retry_livingroom: bool,
+):
+    def wall_sofas(sofa_rng: pf.RNG, compact: bool = False) -> SofaSetupResult:
+        def accept_sofa(obj: pf.MeshObject) -> bool:
+            return footprint_inside(region, obj) and audit_polygon_passage(
+                region, [world_footprint(obj)]
+            )["status"] == "PASS"
+
+        return sofa_setup_wall_rand(
+            sofa_rng,
+            wall_planes=room.wall_planes,
+            bbox_min=pf.Vector((0.0, 0.0, 0.0)),
+            colliders=room.colliders,
+            compact=compact,
+            accept_sofa=accept_sofa if compact else None,
+        )
+
+    def centered_sofas(sofa_rng: pf.RNG) -> SofaSetupResult:
+        return sofa_setup_centered_rand(
+            sofa_rng,
+            bbox_min=pf.Vector((0.0, 0.0, 0.0)),
+            bbox_max=room.dimensions,
+            colliders=room.colliders,
+            region=region,
+        )
+
+    def make_sofas(seating_rng: pf.RNG) -> SofaSetupResult:
+        rng_sofa_choice, rng_sofa_setup = seating_rng.spawn(2)
+        sofa_func = pf.control.choice(
+            rng_sofa_choice, [(wall_sofas, 3.0), (centered_sofas, 7.0)]
+        )
+        return sofa_func(rng_sofa_setup)
+
+    def make_tvs(seating_tv_rng: pf.RNG, sofas: SofaSetupResult):
+        return tv_setup_wall_rand(
+            seating_tv_rng,
+            wall_planes=room.wall_planes,
+            colliders=_with_objects(room.colliders, sofas.all_objects),
+            viewing_sofas=sofas.sofas if require_tv_viewing else None,
+            clearance_helpers=clearance_helpers,
+        )
+
+    seating_attempts = None
+    if retry_livingroom:
+        sofa_attempt = 0
+        has_sofas = False
+        accept_group = _polygon_seating_acceptor(region)
+
+        def make_retry_sofas(seating_rng: pf.RNG) -> SofaSetupResult:
+            nonlocal sofa_attempt, has_sofas
+            sofa_attempt += 1
+            if region is not None and sofa_attempt == 3 and not has_sofas:
+                result = wall_sofas(seating_rng, compact=True)
+            else:
+                result = make_sofas(seating_rng)
+            has_sofas |= bool(result.sofas) and (accept_group is None or accept_group(result, []))
+            return result
+
+        seating = retry_seating_group(
+            rng.spawn(1)[0],
+            make_retry_sofas,
+            make_tvs,
+            first_rngs=(rng_sofa, rng_tv),
+            accept_group=accept_group,
+        )
+        sofa_setup = seating.sofas
+        tv_setups = seating.tv_setups
+        seating_attempts = seating.attempts
+    else:
+        sofa_setup = make_sofas(rng_sofa)
+        tv_setups = make_tvs(rng_tv, sofa_setup)
+    return sofa_setup, tv_setups, seating_attempts
+
+
+def _polygon_storage_acceptor(region, sofa_setup: SofaSetupResult, other: list[pf.MeshObject]):
+    if region is None:
+        return None
+    elevated = {obj.item() for obj in sofa_setup.throw_pillows + sofa_setup.rugs}
+    floor_furniture = [
+        obj for obj in sofa_setup.all_objects if obj.item() not in elevated
+    ] + other
+    fixed_footprints = [world_footprint(obj) for obj in floor_furniture]
+
+    def accept(candidate: pf.MeshObject, accepted: list[pf.MeshObject]) -> bool:
+        if not footprint_inside(region, candidate):
+            return False
+        footprints = fixed_footprints + [world_footprint(obj) for obj in [*accepted, candidate]]
+        return audit_polygon_passage(region, footprints)["status"] == "PASS"
+
+    return accept
+
+
 @pf.tracer.grammar
 def room_livingroom_rand(
     rng: pf.RNG,
@@ -687,57 +810,11 @@ def room_livingroom_rand(
     )
     region = house_room_polygon(room.boundary_rings) if room.boundary_rings else None
 
-    def make_sofas(seating_rng: pf.RNG) -> SofaSetupResult:
-        rng_sofa_choice, rng_sofa_setup = seating_rng.spawn(2)
-        sofa_func = pf.control.choice(
-            rng_sofa_choice,
-            [
-                (
-                    lambda sofa_rng: sofa_setup_wall_rand(
-                        sofa_rng,
-                        wall_planes=room.wall_planes,
-                        bbox_min=pf.Vector((0.0, 0.0, 0.0)),
-                        colliders=room.colliders,
-                    ),
-                    3.0,
-                ),
-                (
-                    lambda sofa_rng: sofa_setup_centered_rand(
-                        sofa_rng,
-                        bbox_min=pf.Vector((0.0, 0.0, 0.0)),
-                        bbox_max=room.dimensions,
-                        colliders=room.colliders,
-                        region=region,
-                    ),
-                    7.0,
-                ),
-            ],
-        )
-        return sofa_func(rng_sofa_setup)
-
     clearance_helpers = tuple((room.semantic_objects or {}).get("door_clearance", ()))
     require_tv_viewing = require_tv_viewing or retry_livingroom
-
-    def make_tvs(seating_tv_rng: pf.RNG, sofas: SofaSetupResult):
-        return tv_setup_wall_rand(
-            seating_tv_rng,
-            wall_planes=room.wall_planes,
-            colliders=_with_objects(room.colliders, sofas.all_objects),
-            viewing_sofas=sofas.sofas if require_tv_viewing else None,
-            clearance_helpers=clearance_helpers,
-        )
-
-    seating_attempts = None
-    if retry_livingroom:
-        seating = retry_seating_group(
-            rng.spawn(1)[0], make_sofas, make_tvs, first_rngs=(rng_sofa, rng_tv)
-        )
-        sofa_setup = seating.sofas
-        tv_setups = seating.tv_setups
-        seating_attempts = seating.attempts
-    else:
-        sofa_setup = make_sofas(rng_sofa)
-        tv_setups = make_tvs(rng_tv, sofa_setup)
+    sofa_setup, tv_setups, seating_attempts = _livingroom_seating(
+        rng, rng_sofa, rng_tv, room, region, clearance_helpers, require_tv_viewing, retry_livingroom
+    )
     tv_objects = [obj for setup in tv_setups for obj in setup.all_objects]
     tv_storages = [setup.mesh for setup in tv_setups]
     colliders = _with_objects(room.colliders, sofa_setup.all_objects + tv_objects)
@@ -761,10 +838,12 @@ def room_livingroom_rand(
             desk_storages = desk_setup.storages
             colliders = _with_objects(colliders, desk_objects)
 
+    accept_storage = _polygon_storage_acceptor(region, sofa_setup, tv_storages + desk_objects)
     storage_setup = wall_storage_setup_rand(
         rng_storage,
         wall_planes=room.wall_planes,
         colliders=colliders,
+        accept_layout=accept_storage,
     )
     furniture = (
         sofa_setup.all_objects + tv_objects + desk_objects + storage_setup.all_objects

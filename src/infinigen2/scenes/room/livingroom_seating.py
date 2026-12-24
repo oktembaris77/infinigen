@@ -37,6 +37,7 @@ def retry_seating_group(
     make_tvs: Callable[[pf.RNG, SofaSetupResult], list[TVSetupResult]],
     attempts: int = 3,
     first_rngs: tuple[pf.RNG, pf.RNG] | None = None,
+    accept_group: Callable[[SofaSetupResult, list[TVSetupResult]], bool] | None = None,
 ) -> SeatingResult:
     """Prefer a compatible TV group and retain a seating-only fallback."""
     initial_objects = set(bpy.data.objects)
@@ -51,9 +52,9 @@ def retry_seating_group(
             first_rngs if count == 1 and first_rngs else attempt_rng.spawn(2)
         )
         sofas = make_sofas(sofa_rng)
-        if sofas.sofas:
+        if sofas.sofas and (accept_group is None or accept_group(sofas, [])):
             tvs = make_tvs(tv_rng, sofas)
-            if tvs:
+            if tvs and (accept_group is None or accept_group(sofas, tvs)):
                 roots = sofas.all_objects + [
                     obj for tv in tvs for obj in tv.all_objects
                 ]

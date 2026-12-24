@@ -6,15 +6,11 @@ import procfunc as pf
 import shapely
 
 from infinigen2.scenes.house.floor_plan import PolygonRings, house_room_polygon
+from infinigen2.scenes.placement.polygon_clearance import world_footprint
 from infinigen2.scenes.room.seating_relationships import coffee_table_reachable
 
 CLUTTER_REFERENCE_DENSITY = 3.0
 DECORATION_CATEGORIES = ("floor_decoration", "surface_decoration", "small_clutter")
-
-
-def _outline(obj: pf.MeshObject):
-    corners = pf.ops.attr.bbox_corners(obj, global_coords=True)
-    return shapely.MultiPoint(corners[:, :2]).convex_hull
 
 
 def _preference(rule: str, weight: float, value: float | None, detail: dict) -> dict:
@@ -34,7 +30,7 @@ def _floor_preference(groups: dict[str, list[pf.MeshObject]], region) -> dict:
         for obj in groups.get(category, [])
     }
     obstacles = [
-        _outline(obj)
+        world_footprint(obj)
         for category in ("furniture", "floor_decoration")
         for obj in groups.get(category, [])
         if obj.item() not in elevated
@@ -53,7 +49,7 @@ def _coffee_table_preference(groups: dict[str, list[pf.MeshObject]]) -> dict:
     gaps = []
     for table in groups.get("coffee_table", []):
         candidates = [
-            _outline(table).distance(_outline(sofa))
+            world_footprint(table).distance(world_footprint(sofa))
             for sofa in groups.get("sofa", [])
             if coffee_table_reachable(sofa, table)
         ]
@@ -166,7 +162,7 @@ def score_livingroom(
         )
 
     region = (
-        _outline(groups["floor"][0])
+        world_footprint(groups["floor"][0])
         if boundary_rings is None
         else house_room_polygon(boundary_rings)
     )

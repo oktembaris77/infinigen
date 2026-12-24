@@ -117,3 +117,22 @@ def test_cli_reports_required_group_failure(tmp_path, monkeypatch):
         "attempts": 3,
     }
     assert not (tmp_path / "metadata.json").exists()
+
+
+def test_invalid_tv_group_can_fall_back_without_leaking_objects():
+    def tvs(_, __):
+        stand, tv = _mesh("blocked_stand"), _mesh("blocked_tv")
+        return [TVSetupResult(stand, tv, [stand, tv], 1.2)]
+
+    result = retry_seating_group(
+        np.random.default_rng(0),
+        lambda _: _seat("seat", True),
+        tvs,
+        accept_group=lambda _, tvs: not tvs,
+    )
+    assert result.tv_setups == []
+    assert result.attempts == 3
+    assert len(result.sofas.sofas) == 1
+    assert not any(
+        obj.name.startswith(("blocked_stand", "blocked_tv")) for obj in bpy.data.objects
+    )

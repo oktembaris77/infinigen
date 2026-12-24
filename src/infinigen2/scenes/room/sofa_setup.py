@@ -6,6 +6,7 @@
 import functools
 import logging
 import math
+from collections.abc import Callable
 from typing import NamedTuple
 
 import numpy as np
@@ -563,6 +564,8 @@ def sofa_setup_wall_rand(
     wall_planes: list[pf.MeshObject] | None = None,
     bbox_min: pf.Vector | None = None,
     colliders: ccol.CollisionSet | None = None,
+    compact: bool = False,
+    accept_sofa: Callable[[pf.MeshObject], bool] | None = None,
 ) -> SofaSetupResult:
     standalone_walls: list[pf.MeshObject] = []
     if wall_planes is None:
@@ -589,13 +592,14 @@ def sofa_setup_wall_rand(
         rng_pillows,
     ) = rng.spawn(9)
 
-    n = pf.random.randint(rng_count, 1, 8)
+    n = 1 if compact else pf.random.randint(rng_count, 1, 8)
     placed_sofas = []
     for sofa_rng in rng_sofas.spawn(n):
         rng_sofa, rng_place = sofa_rng.spawn(2)
         child = sofa_object_rand(rng_sofa)
         result = retry_place(
-            rng_place, child, colliders, snap_back_front, 32, parents=wall_planes
+            rng_place, child, colliders, snap_back_front, 32,
+            parents=wall_planes, accept_fn=accept_sofa,
         )
         placed_sofas.append(result)
     sofa_objs, colliders = keep_non_colliding(placed_sofas, colliders)
@@ -607,6 +611,18 @@ def sofa_setup_wall_rand(
             rugs=[],
             throw_pillows=[],
             storage_containers=[],
+            supports=[],
+            storages=[],
+        )
+    if compact:
+        sofa_meshes = [obj.mesh for obj in sofa_objs]
+        pillows = _sofas_throw_pillows_rand(rng_pillows, sofa_objs)
+        return SofaSetupResult(
+            all_objects=standalone_walls + sofa_meshes + pillows,
+            sofas=sofa_objs,
+            rugs=[],
+            throw_pillows=pillows,
+            storage_containers=sofa_meshes,
             supports=[],
             storages=[],
         )
