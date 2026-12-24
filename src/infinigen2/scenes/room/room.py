@@ -8,6 +8,7 @@ import math
 from typing import NamedTuple, cast
 
 import procfunc as pf
+import shapely
 
 from infinigen2.lighting import sky_lighting
 from infinigen2.objects import window
@@ -22,6 +23,10 @@ from infinigen2.scenes.placement.polygon_clearance import (
 )
 from infinigen2.scenes.room.bathroom_setup import bathroom_setup_rand
 from infinigen2.scenes.room.bed_setup import bed_setup_multi_rand, bed_setup_rand
+from infinigen2.scenes.room.bedroom_access import (
+    bedroom_storage_acceptor,
+    wardrobe_clearance,
+)
 from infinigen2.scenes.room.ceiling_features import ceiling_feature_rand
 from infinigen2.scenes.room.cocktail_table_setup import table_cocktail_setup_wall_rand
 from infinigen2.scenes.room.decoration_objects import (
@@ -1082,6 +1087,9 @@ def room_bedroom_rand(
     dimensions: pf.Vector | None = None,
     frame_start: int = 1,
     frame_end: int = 1,
+    room_shape: str | None = None,
+    opening_specs: tuple[OpeningSpec, ...] | None = None,
+    enforce_bedroom_access: bool = False,
 ) -> RoomResult:
     (
         rng_dimensions,
@@ -1101,6 +1109,8 @@ def room_bedroom_rand(
         dimensions,
         frame_start=frame_start,
         frame_end=frame_end,
+        room_shape=room_shape,
+        opening_specs=opening_specs,
     )
 
     def single_bed():
@@ -1109,8 +1119,9 @@ def room_bedroom_rand(
                 rng_bed_setup,
                 wall_planes=room.wall_planes,
                 bbox_min=pf.Vector((0.0, 0.0, 0.0)),
-                bbox_max=dimensions,
+                bbox_max=room.dimensions,
                 colliders=room.colliders,
+                require_head_wall=enforce_bedroom_access,
             )
         ]
 
@@ -1119,8 +1130,9 @@ def room_bedroom_rand(
             rng_bed_setup,
             wall_planes=room.wall_planes,
             bbox_min=pf.Vector((0.0, 0.0, 0.0)),
-            bbox_max=dimensions,
+            bbox_max=room.dimensions,
             colliders=room.colliders,
+            require_head_wall=enforce_bedroom_access,
         )
 
     rng_bed_choice, rng_bed_setup = rng_bed.spawn(2)
@@ -1194,11 +1206,22 @@ def room_bedroom_rand(
             desk_storages = desk_setup.storages
             colliders = _with_objects(colliders, desk_objects)
 
+    accept_storage = None
+    if enforce_bedroom_access:
+        if room.boundary_rings is None:
+            lo, hi = pf.ops.attr.bbox_min_max(room.floor, global_coords=True)
+            region = shapely.box(*lo[:2], *hi[:2])
+        else:
+            region = house_room_polygon(room.boundary_rings)
+        accept_storage = bedroom_storage_acceptor(region, colliders)
     storage_setup = wall_storage_setup_rand(
         rng_storage,
         wall_planes=room.wall_planes,
         colliders=colliders,
+        accept_layout=accept_storage,
     )
+    clearance = [wardrobe_clearance(obj) for obj in storage_setup.storages] if enforce_bedroom_access else []
+    decor_colliders = _with_objects(storage_setup.colliders, clearance) if clearance else storage_setup.colliders
     furniture = (
         bed_objects
         + sofa_objects
@@ -1235,7 +1258,7 @@ def room_bedroom_rand(
     floor_result = decorate_floor_objects_rand(
         rng_floor,
         objects=room.all_objects + furniture,
-        colliders=storage_setup.colliders,
+        colliders=decor_colliders,
         floor=room.floor,
         wall_planes=room.wall_planes,
         storage=supports,
@@ -1268,6 +1291,21 @@ def room_bedroom_rand(
         supports=supports,
         storages=storages,
         wall_planes=room.wall_planes,
+        semantic_objects={
+            **(room.semantic_objects or {}),
+            "bedroom_furniture": furniture,
+            "bed": [setup.bed for setup in bed_setups],
+            "mattress": [setup.mattress for setup in bed_setups if setup.mattress is not None],
+            "nightstand": [obj for setup in bed_setups for obj in setup.bedside_tables],
+            "bedside_lamp": [obj for setup in bed_setups for obj in setup.bedside_lamps],
+            "bed_pillow": [obj for setup in bed_setups for obj in setup.pillows],
+            "bedroom_storage": storage_setup.storages,
+            "wardrobe_clearance": clearance,
+            "decoration": all_objects[len(room.all_objects) + len(furniture):],
+        },
+        boundary_rings=room.boundary_rings,
+        configured_openings=room.configured_openings,
+        opening_walls=room.opening_walls,
     )
 
 

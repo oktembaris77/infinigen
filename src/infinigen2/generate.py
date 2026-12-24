@@ -215,6 +215,12 @@ def get_parser():
     )
 
     parser.add_argument(
+        "--bedroom-access",
+        action="store_true",
+        help="Require a wall-aligned bed and clear storage access during bedroom placement",
+    )
+
+    parser.add_argument(
         "--displacement_mode",
         type=str,
         choices=[m.name for m in DisplacementMode],
@@ -698,6 +704,12 @@ def _evaluate_layout(
 
     groups = data.get("semantic_objects", {})
     boundary_rings = data.get("boundary_rings")
+    if "bedroom_furniture" in groups:
+        from infinigen2.scenes.placement.bedroom_validation import validate_bedroom
+
+        return validate_bedroom(
+            groups, data.get("colliders"), boundary_rings, data.get("configured_openings", ())
+        ), None
     validation = validate_livingroom(
         groups, data.get("colliders"), boundary_rings, data.get("configured_openings", ())
     )
@@ -760,13 +772,14 @@ def execute_generators(
         logger.info(f"Executing {generator_str} as {generator_func.__name__}")
 
         if category == "Exporter" and pipeline_parameters.get("score_layout"):
-            _, quality = _evaluate_layout(
+            validation, quality = _evaluate_layout(
                 data,
                 score=True,
                 clutter_level=pipeline_parameters.get("clutter_level"),
                 scene_objects=_record_scene_object_identity(data),
             )
-            if quality["status"] == "FAIL":
+            assessment = validation if quality is None else quality
+            if assessment["status"] == "FAIL":
                 logger.error("Skipping exports because required layout quality checks failed")
                 break
 
@@ -890,6 +903,7 @@ def _main():  # noqa: C901
         or args.score_layout
         or args.room_shape is not None
         or args.openings is not None
+        or args.bedroom_access
     ):
         parser.error("Layout checks require generated scene geometry")
 
@@ -968,6 +982,7 @@ def _main():  # noqa: C901
         score_layout=args.score_layout,
         room_shape=args.room_shape,
         opening_specs=opening_specs,
+        enforce_bedroom_access=args.bedroom_access,
     )
 
     if args.trace is not None:
@@ -985,6 +1000,7 @@ def _main():  # noqa: C901
     for option, requested, parameter in (
         ("--room-shape", args.room_shape, "room_shape"),
         ("--openings", args.openings, "opening_specs"),
+        ("--bedroom-access", args.bedroom_access or None, "enforce_bedroom_access"),
     ):
         if requested is not None and not any(
             parameter in inspect.signature(func).parameters for _, _, func in resolved_generators
@@ -1022,7 +1038,8 @@ def _main():  # noqa: C901
             clutter_level=args.clutter_level,
             scene_objects=scene_objects,
         )
-    quality_failed = quality is not None and quality["status"] == "FAIL"
+    assessment = quality if quality is not None else validation
+    quality_failed = args.score_layout and assessment is not None and assessment["status"] == "FAIL"
 
     if args.save_blend and not quality_failed:
         bake_shared_modifier_prefixes(results["objects"])

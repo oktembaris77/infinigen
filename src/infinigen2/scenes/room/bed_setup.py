@@ -13,6 +13,7 @@ from infinigen2.scenes.placement import collision
 from infinigen2.scenes.placement.culling import keep_non_colliding
 from infinigen2.scenes.placement.distribute import instances_along_line
 from infinigen2.scenes.placement.snap import snap_to_plane
+from infinigen2.scenes.room.bedroom_access import bed_head_at_wall
 from infinigen2.scenes.setup_utils import (
     BareMeshResult,
     MeshResult,
@@ -110,12 +111,17 @@ def _place_bed_against_wall(
     wall_planes: list[pf.MeshObject],
     colliders: collision.CollisionSet,
     furniture: Sequence[pf.MeshObject],
+    require_head_wall: bool = False,
 ) -> MeshResult | None:
     margin = pf.random.uniform(rng, 0.05, 0.2)
     clearance = pf.random.uniform(rng, 0.5, 0.9)
 
+    walls = collision.collision_set(wall_planes, cache=colliders) if require_head_wall else None
+
     def accept(mesh: pf.MeshObject) -> bool:
-        return clear_of(mesh, furniture, clearance)
+        return clear_of(mesh, furniture, clearance) and (
+            walls is None or bed_head_at_wall(mesh, walls)
+        )
 
     return retry_place(
         rng,
@@ -156,12 +162,13 @@ def _generated_bed_rand(
     wall_planes: list[pf.MeshObject] | None,
     colliders: collision.CollisionSet,
     furniture: Sequence[pf.MeshObject],
+    require_head_wall: bool = False,
 ) -> BedResult:
     result = bed_rand(rng_bed, dimensions=dimensions)
     if not wall_planes:
         return result
     placed = _place_bed_against_wall(
-        rng_place, result, wall_planes, colliders, furniture
+        rng_place, result, wall_planes, colliders, furniture, require_head_wall
     )
     if placed is not None:
         return result
@@ -201,6 +208,7 @@ def bed_setup_rand(
     colliders: collision.CollisionSet | None = None,
     bed_dimensions: pf.Vector | None = None,
     furniture: Sequence[pf.MeshObject] | None = None,
+    require_head_wall: bool = False,
 ) -> BedSetupResult:
     (
         r_dimensions,
@@ -230,6 +238,7 @@ def bed_setup_rand(
             wall_planes,
             colliders,
             furniture,
+            require_head_wall,
         )
         bed_mesh = bed_result.mesh
         mattress = bed_result.mattress_child
@@ -253,6 +262,7 @@ def bed_setup_rand(
                 wall_planes,
                 colliders,
                 furniture,
+                require_head_wall,
             )
         if placed is None:
             bed_mesh.item().matrix_world = original_matrix
@@ -375,6 +385,7 @@ def bed_setup_multi_rand(
     bbox_min: pf.Vector,
     bbox_max: pf.Vector,
     colliders: collision.CollisionSet,
+    require_head_wall: bool = False,
 ) -> list[BedSetupResult]:
     rng_count, rng_beds = rng.spawn(2)
     setups: list[BedSetupResult] = []
@@ -395,6 +406,7 @@ def bed_setup_multi_rand(
                 colliders=colliders,
                 bed_dimensions=dimensions,
                 furniture=furniture,
+                require_head_wall=require_head_wall,
             )
         except RejectedScene:
             if not setups:
