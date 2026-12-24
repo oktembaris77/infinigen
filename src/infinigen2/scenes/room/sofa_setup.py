@@ -6,6 +6,8 @@
 import functools
 import logging
 import math
+import os
+import json
 from collections.abc import Callable
 from typing import NamedTuple
 
@@ -27,6 +29,7 @@ from infinigen2.scenes.setup_utils import (
     jitter_object_rotation_rand,
     retry_place,
     side_table_object_rand,
+    custom_mesh_result,
     snap_back_front,
     snap_side_by_side,
     sofa_object_rand,
@@ -232,7 +235,7 @@ def _center_coffee_table_rand(
     rng: pf.RNG,
     center: np.ndarray,
 ) -> list[MeshResult]:
-    child = table.table_coffee_rand(rng)
+    child = custom_mesh_result("coffee_table") or table.table_coffee_rand(rng)
     child.mesh.item().location = (
         center[0] + pf.random.uniform(rng, -0.2, 0.2),
         center[1] + pf.random.uniform(rng, -0.2, 0.2),
@@ -242,6 +245,8 @@ def _center_coffee_table_rand(
 
 
 def _throw_pillows_rand(rng: pf.RNG, sofa: SofaResult) -> list[pf.MeshObject]:
+    if sofa.mesh.item().get("infinigen_custom_asset"):
+        return []  # No inferred seat surface for imported geometry.
     rng, rng_pillow = rng.spawn(2)
     start = pf.Vector(sofa.back_seat_line_start)
     end = pf.Vector(sofa.back_seat_line_end)
@@ -519,7 +524,7 @@ def _facing_coffee_table_rand(
     colliders: ccol.CollisionSet,
 ) -> list[MeshResult]:
     rng_table, rng_place = rng.spawn(2)
-    child = table.table_coffee_rand(rng_table)
+    child = custom_mesh_result("coffee_table") or table.table_coffee_rand(rng_table)
     child.mesh.item().location = (0.0, 0.0, floor_z + 0.01)
     placed = retry_place(
         rng_place,
@@ -614,7 +619,8 @@ def sofa_setup_wall_rand(
             supports=[],
             storages=[],
         )
-    if compact:
+    requested = json.loads(os.environ.get("INFINIGEN2_CUSTOM_ASSETS", "{}"))
+    if compact and not ({"coffee_table", "side_table"} & requested.keys()):
         sofa_meshes = [obj.mesh for obj in sofa_objs]
         pillows = _sofas_throw_pillows_rand(rng_pillows, sofa_objs)
         return SofaSetupResult(
@@ -631,6 +637,8 @@ def sofa_setup_wall_rand(
     side_func = pf.control.choice(
         rng_side_choice, [(_center_side_tables_rand, 2.0), (_no_items, 1.0)]
     )
+    if "side_table" in requested:
+        side_func = _center_side_tables_rand
     side_tables = side_func(rng_side, sofa_objs, bbox_min.z, colliders)
     colliders = ccol.collision_set(
         colliders.objs + [r.mesh for r in side_tables], cache=colliders
@@ -638,6 +646,8 @@ def sofa_setup_wall_rand(
     coffee_func = pf.control.choice(
         rng_coffee_choice, [(_facing_coffee_table_rand, 2.0), (_no_items, 1.0)]
     )
+    if "coffee_table" in requested:
+        coffee_func = _facing_coffee_table_rand
     coffee_tables = coffee_func(rng_coffee, sofa_objs, bbox_min.z, colliders)
     rug_func = pf.control.choice(
         rng_rug_choice, [(_facing_rug_rand, 1.0), (_no_items, 1.0)]

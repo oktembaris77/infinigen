@@ -96,6 +96,24 @@ def wall_storage_setup_rand(
         storage_objects, colliders = keep_non_colliding(placed_storage, colliders)
     else:
         storage_objects = placed_storage
+    if not storage_objects and storage[0].mesh.item().get("infinigen_custom_asset") == "storage":
+        # Search every wall at fixed fractions, retaining collision and access checks.
+        candidate = storage[0]
+        for wall in wall_planes:
+            for fraction in (0.5, 0.15, 0.25, 0.35, 0.65, 0.75, 0.85, 0.05, 0.95):
+                snap_back_front(rngs[0], candidate, parents=[wall], placement=fraction, margin=0.05)
+                if ccol.intersection_test(colliders, candidate.mesh):
+                    continue
+                if not back_face_grounded(candidate.mesh, wall_colliders, margin=0.05):
+                    continue
+                if accept_layout is not None and not accept_layout(candidate.mesh, []):
+                    continue
+                storage_objects = [candidate]
+                colliders = ccol.collision_set([*colliders.objs, candidate.mesh], cache=colliders)
+                break
+            if storage_objects:
+                break
+        logger.info("Required storage fallback placed: %d", len(storage_objects))
     logger.info(f"Placed {len(storage_objects)} storage objects out of {n} attempts")
     all_objects = standalone_walls + [r.mesh for r in storage_objects]
     storage_meshes = [r.mesh for r in storage_objects]

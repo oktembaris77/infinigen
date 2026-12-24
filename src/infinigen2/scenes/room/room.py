@@ -4,6 +4,8 @@
 # Authors: Alexander Raistrick
 
 import logging
+import json
+import os
 import math
 from typing import NamedTuple, cast
 
@@ -387,10 +389,11 @@ def _kitchen_dimensions_rand(rng: pf.RNG) -> pf.Vector:
 def _polygon_room_unfurnished(
     rng: pf.RNG, dimensions: pf.Vector, room_shape: str,
     opening_specs: tuple[OpeningSpec, ...] | None,
+    adapt_outline=None,
 ) -> RoomResult:
     from infinigen2.scenes.house.unfurnished import house_unfurnished_rand
 
-    outline = room_outline(room_shape, float(dimensions.x), float(dimensions.y))
+    outline = adapt_outline if adapt_outline is not None else room_outline(room_shape, float(dimensions.x), float(dimensions.y))
     house = house_unfurnished_rand(
         rng,
         room_count=1,
@@ -440,6 +443,7 @@ def room_unfurnished_rand(
     plain_wall_offset: int = 0,
     room_shape: str | None = None,
     opening_specs: tuple[OpeningSpec, ...] | None = None,
+    adapt_outline=None,
 ) -> RoomResult:
     """`n_plain_walls` non-door walls, counted from `plain_wall_offset`, stay
     featureless and are returned as `plain_wall_planes`."""
@@ -448,7 +452,7 @@ def room_unfurnished_rand(
         if dimensions is None:
             rng_dimensions, rng = rng.spawn(2)
             dimensions = _livingroom_dimensions_rand(rng_dimensions)
-        return _polygon_room_unfurnished(rng, dimensions, room_shape or "rectangle", opening_specs)
+        return _polygon_room_unfurnished(rng, dimensions, room_shape or "rectangle", opening_specs, adapt_outline)
     (
         rng_shape,
         rng_materials,
@@ -712,6 +716,12 @@ def _livingroom_seating(
     require_tv_viewing: bool,
     retry_livingroom: bool,
 ):
+    import json
+    import os
+
+    requested = json.loads(os.environ.get("INFINIGEN2_CUSTOM_ASSETS", "{}"))
+    required_tables = {"coffee_table", "side_table"} & requested.keys()
+
     def wall_sofas(sofa_rng: pf.RNG, compact: bool = False) -> SofaSetupResult:
         def accept_sofa(obj: pf.MeshObject) -> bool:
             return footprint_inside(region, obj) and audit_polygon_passage(
@@ -738,6 +748,8 @@ def _livingroom_seating(
 
     def make_sofas(seating_rng: pf.RNG) -> SofaSetupResult:
         rng_sofa_choice, rng_sofa_setup = seating_rng.spawn(2)
+        if required_tables:
+            return wall_sofas(rng_sofa_setup, compact=True)
         sofa_func = pf.control.choice(
             rng_sofa_choice, [(wall_sofas, 3.0), (centered_sofas, 7.0)]
         )
@@ -756,7 +768,15 @@ def _livingroom_seating(
     if retry_livingroom:
         sofa_attempt = 0
         has_sofas = False
-        accept_group = _polygon_seating_acceptor(region)
+        polygon_accept = _polygon_seating_acceptor(region)
+        def accept_group(sofas, tvs):
+            for category in required_tables:
+                meshes = getattr(sofas, category + "s")
+                if not meshes or any(m.item().get("infinigen_custom_asset") != category for m in meshes):
+                    return False
+            return polygon_accept is None or polygon_accept(sofas, tvs)
+        if not required_tables:
+            accept_group = polygon_accept
 
         def make_retry_sofas(seating_rng: pf.RNG) -> SofaSetupResult:
             nonlocal sofa_attempt, has_sofas
@@ -774,6 +794,7 @@ def _livingroom_seating(
             make_tvs,
             first_rngs=(rng_sofa, rng_tv),
             accept_group=accept_group,
+            attempts=8 if required_tables else 3,
         )
         sofa_setup = seating.sofas
         tv_setups = seating.tv_setups
@@ -828,6 +849,7 @@ def room_livingroom_rand(
     mixed_office: bool = False,
     room_shape: str | None = None,
     opening_specs: tuple[OpeningSpec, ...] | None = None,
+    adapt_outline=None,
 ) -> RoomResult:
     (
         rng_dimensions,
@@ -848,6 +870,7 @@ def room_livingroom_rand(
         frame_end=frame_end,
         room_shape=room_shape,
         opening_specs=opening_specs,
+        adapt_outline=adapt_outline,
     )
     region = house_room_polygon(room.boundary_rings) if room.boundary_rings else None
 
@@ -1143,8 +1166,8 @@ def room_diningroom_rand(
             **(room.semantic_objects or {}),
             "dining_table": [table.mesh for table in dining_setup.dining_tables],
             "dining_chair": dining_setup.dining_chairs,
-            "dining_storage": storage_setup.storages,
             "dining_furniture": furniture,
+            "dining_storage": storage_setup.storages,
             "floor_decoration": floor_result.all_objects[len(room.all_objects) + len(furniture):],
             "decoration": all_objects[len(room.all_objects) + len(furniture):],
         },
@@ -1174,11 +1197,17 @@ def room_bedroom_rand(
     if dimensions is None:
         dimensions = _bedroom_dimensions_rand(rng_dimensions)
 
+    required_storage = "storage" in json.loads(
+        os.environ.get("INFINIGEN2_CUSTOM_ASSETS", "{}")
+    )
+    # Keep a solid wall available for required storage before placing furniture.
+    # Explicit room shapes and opening specifications use their own wall layout.
     room = room_unfurnished_rand(
         rng_room,
         dimensions,
         frame_start=frame_start,
         frame_end=frame_end,
+        n_plain_walls=int(required_storage),
         room_shape=room_shape,
         opening_specs=opening_specs,
     )
@@ -1214,6 +1243,27 @@ def room_bedroom_rand(
     bed_storages = [obj for setup in bed_setups for obj in setup.storages]
     bed_lights = [light for setup in bed_setups for light in setup.lights]
     colliders = bed_setups[-1].colliders
+    # Reserve required user storage before optional seating, TV and desk.
+    storage_setup = None
+    required_clearance = []
+    if required_storage:
+        accept_required = None
+        if enforce_bedroom_access:
+            if room.boundary_rings is None:
+                lo, hi = pf.ops.attr.bbox_min_max(room.floor, global_coords=True)
+                region = shapely.box(*lo[:2], *hi[:2])
+            else:
+                region = house_room_polygon(room.boundary_rings)
+            accept_required = bedroom_storage_acceptor(region, colliders)
+        storage_setup = wall_storage_setup_rand(
+            rng_storage, wall_planes=room.wall_planes, colliders=colliders,
+            accept_layout=accept_required,
+        )
+        colliders = storage_setup.colliders
+        if enforce_bedroom_access:
+            required_clearance = [wardrobe_clearance(obj) for obj in storage_setup.storages]
+            colliders = _with_objects(colliders, required_clearance)
+        logger.info("Required bedroom storage placed: %d", len(storage_setup.storages))
 
     def no_sofa():
         return None
@@ -1284,14 +1334,16 @@ def room_bedroom_rand(
         else:
             region = house_room_polygon(room.boundary_rings)
         accept_storage = bedroom_storage_acceptor(region, colliders)
-    storage_setup = wall_storage_setup_rand(
-        rng_storage,
-        wall_planes=room.wall_planes,
-        colliders=colliders,
-        accept_layout=accept_storage,
-    )
-    clearance = [wardrobe_clearance(obj) for obj in storage_setup.storages] if enforce_bedroom_access else []
-    decor_colliders = _with_objects(storage_setup.colliders, clearance) if clearance else storage_setup.colliders
+    if storage_setup is None:
+        storage_setup = wall_storage_setup_rand(
+            rng_storage,
+            wall_planes=room.wall_planes,
+            colliders=colliders,
+            accept_layout=accept_storage,
+        )
+        colliders = storage_setup.colliders
+    clearance = required_clearance if required_storage else ([wardrobe_clearance(obj) for obj in storage_setup.storages] if enforce_bedroom_access else [])
+    decor_colliders = colliders if required_storage or not clearance else _with_objects(colliders, clearance)
     furniture = (
         bed_objects
         + sofa_objects

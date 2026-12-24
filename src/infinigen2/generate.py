@@ -208,6 +208,11 @@ def get_parser():
         help="Choose a polygon outline for an unfurnished room or living room",
     )
 
+    parser.add_argument("--custom-asset", nargs=3, action="append", metavar=("CATEGORY", "PATH", "FRONT"), default=[])
+    parser.add_argument("--custom-sofa", type=Path, default=argparse.SUPPRESS)
+    parser.add_argument("--custom-front", choices=["+X", "-X", "+Y", "-Y", "auto"], default=argparse.SUPPRESS)
+    parser.add_argument("--adapt-outline", type=Path, help="Explicit wall centerline JSON for room adaptation")
+
     parser.add_argument(
         "--openings",
         type=Path,
@@ -467,6 +472,9 @@ def _record_scene_object_identity(return_data: dict) -> list[dict[str, str | boo
             "is_collider": obj in colliders,
             "collider_only": collider_only,
         }
+        if obj.get("infinigen_custom_asset"):
+            record["custom_asset"] = obj["infinigen_custom_asset"]
+            record["custom_dimensions"] = list(obj["infinigen_custom_dimensions"])
         if obj in locked:
             record["locked"] = True
         support = obj.get("infinigen_support_name")
@@ -936,6 +944,40 @@ def _configure_log_level(args):
 def _main():  # noqa: C901
     parser = get_parser()
     args = parser.parse_args()
+    custom_specs = {}
+    os.environ.pop("INFINIGEN2_CUSTOM_ASSETS", None)
+    from infinigen2.util.custom_sofa import infer_category, resolve_front, infer_geometry_category, infer_sofa_front
+    for category, path, front in args.custom_asset:
+        try:
+            category = infer_category(path) if category == "auto" else category
+            category = infer_geometry_category(path) if category == "geometry" else category
+            front = resolve_front(category, front)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if category not in {"coffee_table", "side_table", "storage"} or category in custom_specs or front not in {"+X", "-X", "+Y", "-Y"} or not Path(path).is_file():
+            parser.error("Invalid or duplicate custom asset category, path or front")
+        custom_specs[category] = [str(Path(path).resolve()), front]
+    if custom_specs:
+        if (args.generators not in (["room_livingroom_rand"], ["room_bedroom_rand"], ["room_diningroom_rand"]) or (args.generators != ["room_livingroom_rand"] and set(custom_specs) != {"storage"}) or args.trace is not None or args.object_controls is not None or not args.save_blend):
+            parser.error("Custom assets require living room or storage in bedroom/dining room, save_blend and no locks/trace")
+        os.environ["INFINIGEN2_CUSTOM_ASSETS"] = json.dumps(custom_specs)
+        args.validate_layout = True
+        if args.generators == ["room_bedroom_rand"]:
+            args.bedroom_access = True
+    custom = getattr(args, "custom_sofa", None)
+    os.environ.pop("INFINIGEN2_CUSTOM_SOFA", None)
+    os.environ.pop("INFINIGEN2_CUSTOM_FRONT", None)
+    if custom is not None:
+        if not custom.is_file() or not getattr(args, "custom_front", None) or args.generators != ["room_livingroom_rand"] or args.trace is not None or args.object_controls is not None or not args.save_blend:
+            parser.error("Custom sofa requires existing file, explicit front, living room, save_blend and no locks/trace")
+        os.environ["INFINIGEN2_CUSTOM_SOFA"] = str(custom.resolve())
+        try:
+            os.environ["INFINIGEN2_CUSTOM_FRONT"] = infer_sofa_front(custom) if args.custom_front == "auto" else args.custom_front
+        except ValueError as exc:
+            parser.error(str(exc))
+        args.validate_layout = True
+    elif hasattr(args, "custom_front"):
+        parser.error("--custom-front requires --custom-sofa")
 
     if args.list is not None:
         forwarded = ["--columns", "shortname"]
@@ -1070,6 +1112,10 @@ def _main():  # noqa: C901
             controls = read_object_controls(args.object_controls)
         except (OSError, ValueError) as exc:
             parser.error(f"Invalid object controls: {exc}")
+    if args.adapt_outline is not None:
+        if args.generators != ["room_livingroom_rand"] or controls is None or args.room_shape is None:
+            parser.error("--adapt-outline requires living room, shape and object controls")
+        pipeline_parameters["adapt_outline"] = tuple(tuple(tuple(p) for p in ring) for ring in json.loads(args.adapt_outline.read_text()))
     for option, requested, parameter in (
         ("--room-shape", args.room_shape, "room_shape"),
         ("--openings", args.openings, "opening_specs"),
@@ -1128,9 +1174,23 @@ def _main():  # noqa: C901
             clutter_level=args.clutter_level,
             scene_objects=scene_objects,
         )
+    if custom is not None and not any(r.get("custom_asset") == "sofa" and r["category"] == "sofa" and not r["collider_only"] for r in scene_objects):
+        validation["status"] = "FAIL"
+        validation["checks"].append({"name": "custom_sofa_present", "status": "FAIL"})
+        if quality is not None:
+            quality["status"] = "FAIL"
+    for category in custom_specs:
+        semantic_category = {"room_bedroom_rand": "bedroom_storage", "room_diningroom_rand": "dining_storage"}.get(args.generators[0], category)
+        rows = [r for r in scene_objects if r["category"] == semantic_category and not r["collider_only"]]
+        if not rows or any(r.get("custom_asset") != category for r in rows):
+            logger.error("Custom category %s FAIL: visible=%d custom=%d", category, len(rows), sum(r.get("custom_asset") == category for r in rows))
+            validation["status"] = "FAIL"
+            validation["checks"].append({"name": f"custom_{category}_present", "status": "FAIL"})
+            if quality is not None:
+                quality["status"] = "FAIL"
     assessment = quality if quality is not None else validation
     quality_failed = (
-        (args.score_layout or controls is not None)
+        (args.score_layout or controls is not None or custom is not None or bool(custom_specs))
         and assessment is not None
         and assessment["status"] == "FAIL"
     )
@@ -1171,7 +1231,7 @@ def _main():  # noqa: C901
         return v
 
     metadata = {
-        "args": {k: _serialize_arg(v) for k, v in vars(args).items()},
+        "args": {k: _serialize_arg(v) for k, v in vars(args).items() if k != "adapt_outline" or v is not None},
         "seed": hex(seed),
         "hardware": get_hardware_info(),
         "generator_times": generator_times,
@@ -1213,6 +1273,10 @@ def _main():  # noqa: C901
         or tv_viewing_failed
         or (validation is not None and validation["status"] == "FAIL")
     ):
+        if validation is not None:
+            for check in validation.get("checks", []):
+                if check.get("status") == "FAIL":
+                    logger.error("Layout check FAIL: %s", json.dumps(check, default=str))
         raise SystemExit(1)
 
 

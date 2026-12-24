@@ -4,6 +4,7 @@
 # Authors: Alexander Raistrick
 
 import logging
+import os
 from collections.abc import Sequence
 from typing import Callable, NamedTuple, Protocol, TypeVar, runtime_checkable
 
@@ -120,8 +121,21 @@ def random_bbox_poses_animation_rand(
         cam.keyframe_insert("rotation_euler", frame=frame)
 
 
+def custom_mesh_result(category: str) -> MeshResult | None:
+    import json
+    from infinigen2.util.custom_sofa import import_mesh
+
+    spec = json.loads(os.environ.get("INFINIGEN2_CUSTOM_ASSETS", "{}")).get(category)
+    if spec is None:
+        return None
+    return BareMeshResult(import_mesh(spec[0], spec[1], category))
+
+
 @pf.tracer.grammar
 def side_table_object_rand(rng: pf.RNG) -> MeshResult:
+    custom = custom_mesh_result("side_table")
+    if custom is not None:
+        return custom
     rng_choice, rng_asset = rng.spawn(2)
     func = pf.control.choice(
         rng_choice,
@@ -136,6 +150,10 @@ def side_table_object_rand(rng: pf.RNG) -> MeshResult:
 
 
 def sofa_object_rand(rng: pf.RNG) -> sofa.SofaResult:
+    if os.environ.get("INFINIGEN2_CUSTOM_SOFA"):
+        from infinigen2.util.custom_sofa import import_sofa
+
+        return import_sofa(os.environ["INFINIGEN2_CUSTOM_SOFA"], os.environ["INFINIGEN2_CUSTOM_FRONT"])
     rng_choice, rng_asset = rng.spawn(2)
     func = pf.control.choice(
         rng_choice,
@@ -150,6 +168,9 @@ def sofa_object_rand(rng: pf.RNG) -> sofa.SofaResult:
 
 @pf.tracer.grammar
 def storage_object_rand(rng: pf.RNG) -> MeshResult:
+    custom = custom_mesh_result("storage")
+    if custom is not None:
+        return custom
     result = storage.storage_rand(rng)
     return result
 
