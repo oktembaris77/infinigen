@@ -133,3 +133,18 @@ generated layout. Instances without a reference carry a null `asset_uri`.
 The JSON command runs without scene baking or rendering. Add `--save_blend`
 to also save a Blender scene. Use `--validate-layout` to require the existing
 physical validation before publishing the layout file.
+
+### Parallel layout generation
+
+Run several independent seeds with a bounded number of Blender processes.
+
+```bash
+uv run python -m infinigen2.layout_batch room_livingroom_rand \
+  --seeds 0 1 2 3 4 5 --workers 2 --output output/batch -- --validate-layout
+```
+
+Generator options follow `--`. Each seed has its own directory and generator
+log. The batch writes per-seed exit status and elapsed time to `batch.json` and
+returns a nonzero exit status if any seed fails. The Linux memory measurement
+samples the combined resident set of active generator processes. Choose
+`--threads` to override the CPU thread budget per worker.
