@@ -12,6 +12,8 @@ from infinigen2.scenes.house.floor_plan import PolygonRings, house_room_polygon
 from infinigen2.scenes.placement import collision as ccol
 from infinigen2.scenes.placement.polygon_clearance import (
     audit_polygon_passage,
+    entrance_reachable,
+    passage_regions,
     world_footprint,
 )
 from infinigen2.scenes.placement.polygon_clearance import (
@@ -109,10 +111,30 @@ def _decoration_support_checks(
     return checks
 
 
+def _entrance_checks(
+    region, footprints, openings: tuple[dict, ...]
+) -> list[LayoutCheck]:
+    doors = [opening for opening in openings if opening["kind"] == "door"]
+    if not doors:
+        return []
+    regions = passage_regions(region, footprints)
+    return [
+        LayoutCheck(
+            "door_access_from_room",
+            "PASS"
+            if entrance_reachable(regions, door["position_xy"], door["inward_xy"])
+            else "FAIL",
+            [door["object_name"]],
+        )
+        for door in doors
+    ]
+
+
 def validate_livingroom(
     groups: dict[str, list[pf.MeshObject]],
     colliders: ccol.CollisionSet | None,
     boundary_rings: PolygonRings | None = None,
+    configured_openings: tuple[dict, ...] = (),
 ) -> dict:
     """Inspect the final living-room arrangement using its declared object groups."""
     if "furniture" not in groups or not groups.get("floor"):
@@ -191,8 +213,10 @@ def validate_livingroom(
     passage = None
     if boundary_rings is not None:
         floor_objects = bulky + groups.get("floor_decoration", [])
-        passage = audit_polygon_passage(region, map(world_footprint, floor_objects))
+        footprints = [world_footprint(obj) for obj in floor_objects]
+        passage = audit_polygon_passage(region, footprints)
         record("polygon_passage", passage["status"] == "PASS", *floor_objects)
+        checks.extend(_entrance_checks(region, footprints, configured_openings))
     for rule in (
         "inside_floor_outline",
         "floor_support",

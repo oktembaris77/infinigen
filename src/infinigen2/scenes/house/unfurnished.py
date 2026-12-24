@@ -40,6 +40,7 @@ from infinigen2.scenes.house.floor_plan import (
     room_solve,
     single_room_profile,
 )
+from infinigen2.scenes.house.openings import OpeningSpec
 from infinigen2.scenes.house.outline import house_outline_rand
 from infinigen2.scenes.placement import collision as ccol
 from infinigen2.scenes.placement.distribute import propagate_modifiers_to_instances
@@ -118,6 +119,8 @@ class HouseWallResult(NamedTuple):
     doors: dict[int, pf.MeshObject]
     doorway_centers: dict[int, tuple[float, float]]
     colliders: ccol.CollisionSet
+    configured_openings: tuple[dict, ...] = ()
+    clearance_objects: tuple[pf.MeshObject, ...] = ()
 
 
 class HouseDoorWallsResult(NamedTuple):
@@ -151,6 +154,9 @@ class HouseResult(NamedTuple):
     dimensions: pf.Vector
     colliders: ccol.CollisionSet
     environment: pf.World | None
+    configured_openings: tuple[dict, ...] = ()
+    opening_walls: tuple[dict, ...] = ()
+    opening_clearances: tuple[pf.MeshObject, ...] = ()
 
 
 def _plane_direction(plane: WallPlane) -> np.ndarray:
@@ -265,18 +271,24 @@ def _door_cutout(
     material: pf.Material,
     door: pf.MeshObject,
     door_width: float,
+    reveal_depth: float | None = None,
+    bottom_margin: float = 0.01,
+    recess_pct: float = 1.0,
+    footprint: pf.MeshObject | None = None,
 ) -> CutoutResult:
     half = door_width / 2
+    grid_slack = 0.001 if footprint is not None else 0.0
     cutout = cutout_spaced_instances(
         surface=plane.obj,
         instance=door,
         surface_material=material,
         spacing=pf.Vector((0.0, 0.0, 0.0)),
-        margin_low=pf.Vector((center - half, 0.01, 0.0)),
-        margin_high=pf.Vector((plane.length - center - half, 0.0, 0.0)),
+        margin_low=pf.Vector((center - half - grid_slack, bottom_margin, 0.0)),
+        margin_high=pf.Vector((plane.length - center - half - grid_slack, 0.0, 0.0)),
+        footprint=footprint,
         x_instances_max=1,
-        wall_thickness=plane.thickness / 2,
-        recess_pct=1.0,
+        wall_thickness=plane.thickness / 2 if reveal_depth is None else reveal_depth,
+        recess_pct=recess_pct,
     )
     delete_objects([cutout.trim_edges.item(), cutout.lightblocker.item()])
     return cutout
@@ -403,6 +415,7 @@ def _open_door_rand(
     obstacles: ccol.CollisionSet,
     target_angle_deg: float | None,
     attempts: int = 8,
+    exact_direction: bool = False,
 ) -> float | None:
     closed = door.item().matrix_world.copy()
     attempt_index = 0
@@ -413,18 +426,27 @@ def _open_door_rand(
             magnitude = pf.random.clip_gaussian(attempt_rng, 135.0, 40.0, 45.0, 180.0)
         else:
             magnitude = abs(target_angle_deg)
-        direction = 1 if attempt_index % 2 == 0 else -1
+        direction = (
+            (1 if target_angle_deg >= 0 else -1)
+            if exact_direction and target_angle_deg is not None
+            else (1 if attempt_index % 2 == 0 else -1)
+        )
         angle_deg = magnitude * direction
         attempt_index += 1
         # hinge on the wall face the leaf swings towards so it clears the jamb
         half_wall = wall_thickness / 2
-        hinge_x = -half_wall if direction > 0 else max(half_wall, dimensions.x)
+        if exact_direction:
+            hinge_x = 0.0 if direction > 0 else dimensions.x
+        else:
+            hinge_x = -half_wall if direction > 0 else max(half_wall, dimensions.x)
         hinge = Matrix.Translation((hinge_x, -dimensions.y / 2, 0.0))
-        rotation = Matrix.Rotation(np.deg2rad(angle_deg), 4, "Z")
-        door.item().matrix_world = closed @ hinge @ rotation @ hinge.inverted()
-        if ccol.intersection_test(obstacles, door):
-            door.item().matrix_world = closed
-            return None
+        steps = max(1, int(np.ceil(abs(angle_deg) / 5))) if exact_direction else 1
+        for swing in np.linspace(0, angle_deg, steps + 1)[1:]:
+            rotation = Matrix.Rotation(np.deg2rad(swing), 4, "Z")
+            door.item().matrix_world = closed @ hinge @ rotation @ hinge.inverted()
+            if ccol.intersection_test(obstacles, door):
+                door.item().matrix_world = closed
+                return None
         return float(angle_deg)
 
     if target_angle_deg == 0:
@@ -843,6 +865,123 @@ def _house_ceiling_rand(
     return option(rng_feature, polygon, floor, ceiling, material, height, thickness)
 
 
+def _configured_exterior_opening(
+    rng: pf.RNG, plane: WallPlane, material: pf.Material, spec: OpeningSpec,
+) -> tuple[WallResult, pf.Vector]:
+    center = spec.position * plane.length
+    if spec.kind == "door":
+        # Model the aperture separately from the slab so the hinge can clear the jamb.
+        dimensions = pf.Vector((0.04, spec.width - 0.04, spec.height - 0.02))
+        asset = _door_asset_rand(rng, dimensions)
+        pf.ops.mesh.transform(asset, location=pf.Vector((0, 0, 0.008)))
+        footprint = pf.ops.primitives.mesh_cube(size=1.0)
+        pf.ops.mesh.transform(
+            footprint,
+            scale=pf.Vector((dimensions.x, spec.width, spec.height)),
+            location=pf.Vector((0, 0, spec.height / 2)),
+        )
+        cutout = _door_cutout(
+            plane, center, material, asset, spec.width,
+            reveal_depth=plane.thickness,
+            bottom_margin=WALL_STRIP_OVERHANG + 0.002,
+            recess_pct=0.0 if spec.angle < 0 else 1.0,
+            footprint=footprint,
+        )
+        delete_objects([footprint.item()])
+        result = _door_wall_result(cutout, cutout.aliases)
+    else:
+        dimensions = pf.Vector((0.08, spec.width, spec.height))
+        asset = window.window(dimensions=dimensions, shutter=False, include_portal=False).mesh
+        pf.ops.object.set_transform(asset, location=(0.0, -spec.width / 2, 0.0))
+        pf.ops.mesh.transform_apply(asset)
+        lo, hi = pf.ops.attr.bbox_min_max(asset, global_coords=False)
+        half = (hi[1] - lo[1]) / 2
+        # Give the one-instance grid a small positive fitting interval.
+        slack = 0.001
+        cutout = cutout_spaced_instances(
+            surface=plane.obj,
+            instance=asset,
+            surface_material=material,
+            spacing=pf.Vector((0, 0, 0)),
+            margin_low=pf.Vector((center - half - slack, spec.sill + WALL_STRIP_OVERHANG, 0)),
+            margin_high=pf.Vector((plane.length - center - half - slack, 0, 0)),
+            x_instances_max=1,
+            y_instances_max=1,
+            wall_thickness=plane.thickness,
+        )
+        delete_objects([cutout.trim_edges.item(), cutout.lightblocker.item()])
+        result = WallResult(
+            all_objects=[cutout.geom, cutout.sill, *cutout.aliases],
+            wall_planes=[cutout.geom],
+            backs=[],
+            sills=[cutout.sill],
+            storage_containers=[],
+            supports=[],
+            lights=[],
+            decorations={"window": cutout.aliases},
+        )
+    delete_objects([asset.item()])
+    if len(cutout.aliases) != 1:
+        raise ValueError(f"Configured {spec.kind} could not be placed on wall {spec.wall}")
+    return result, dimensions
+
+
+def _lock_configured_opening(obj: pf.MeshObject, spec: OpeningSpec) -> None:
+    item = obj.item()
+    item["infinigen_opening_locked"] = spec.locked
+    item["infinigen_opening_wall"] = spec.wall
+    item.lock_location = (spec.locked,) * 3
+    item.lock_rotation = (spec.locked,) * 3
+    item.lock_scale = (spec.locked,) * 3
+
+
+def _finish_configured_openings(rng, sides, corners, configured, height):
+    records = []
+    clearances = []
+    doors = {}
+    for index, (plane, result, spec, dimensions) in configured.items():
+        obj = result.decorations[spec.kind][0]
+        center = np.asarray(plane.start) + _plane_direction(plane) * (plane.length * spec.position)
+        if spec.kind == "door":
+            obstacles = [
+                obstacle for side in sides for obstacle in _door_obstacles(side.result)
+            ] + result.sills + corners
+            angle = _open_door_rand(
+                rng,
+                obj,
+                dimensions,
+                plane.thickness,
+                ccol.collision_set(_unique_objects(obstacles)),
+                spec.angle,
+                attempts=1,
+                exact_direction=True,
+            )
+            if angle is None:
+                raise ValueError(f"Configured door swing is blocked on wall {index}")
+            centerline = center - _plane_inward(plane) * plane.thickness / 2
+            clearances.append(
+                _door_affordance_collider(plane, tuple(centerline), spec.width, height, index)
+            )
+            doors[index] = obj
+        _lock_configured_opening(obj, spec)
+        records.append(
+            {
+                "kind": spec.kind,
+                "wall": index,
+                "object_name": obj.item().name,
+                "width": spec.width,
+                "height": spec.height,
+                "position": spec.position,
+                "sill": spec.sill,
+                "angle": spec.angle,
+                "locked": spec.locked,
+                "position_xy": center.tolist(),
+                "inward_xy": _plane_inward(plane).tolist(),
+            }
+        )
+    return records, clearances, doors
+
+
 @pf.tracer.grammar
 def house_walls_rand(
     rng: pf.RNG,
@@ -854,6 +993,7 @@ def house_walls_rand(
     feature_min_width: float = 1.4,
     door_open_angle_deg: float | None = None,
     room_wall_materials: list[pf.Material] | None = None,
+    opening_specs: tuple[OpeningSpec, ...] | None = None,
 ) -> HouseWallResult:
     """Treat both sides of every partition and the inside of every outer wall.
 
@@ -915,11 +1055,23 @@ def house_walls_rand(
         )
         interior.append(HouseWallSideResult(plane, result))
 
+    configured = {}
+    specifications = {spec.wall: spec for spec in opening_specs or ()}
+    exterior_by_index = {plane.wall_index: plane for plane in planes_exterior}
+    for index, spec in specifications.items():
+        if index not in exterior_by_index:
+            raise ValueError(f"No exterior wall with index {index}")
+        spec.check_fit(exterior_by_index[index].length, height)
+
     exterior = []
     exterior_rngs = rng_exterior.spawn(len(planes_exterior))
     for plane, plane_rng in zip(planes_exterior, exterior_rngs, strict=True):
         material = materials[plane.room_index]
-        if plane.length < feature_min_width:
+        spec = specifications.get(plane.wall_index)
+        if spec is not None:
+            result, dimensions = _configured_exterior_opening(plane_rng, plane, material, spec)
+            configured[plane.wall_index] = (plane, result, spec, dimensions)
+        elif opening_specs is not None or plane.length < feature_min_width:
             result = wall_plain_rand(
                 plane_rng,
                 wall=_plane_surface(plane, height),
@@ -951,6 +1103,9 @@ def house_walls_rand(
         corners,
         door_open_angle_deg,
     )
+    opening_records, configured_clearances, configured_doors = _finish_configured_openings(
+        rng_door_open, sides, corners, configured, height
+    )
     results = [side.result for side in sides]
     decorations: dict[str, list[pf.MeshObject]] = defaultdict(list)
     for result in results:
@@ -969,12 +1124,14 @@ def house_walls_rand(
         lights=[light for result in results for light in result.lights],
         windows=decorations["window"],
         decorations=dict(decorations),
-        doors=door_walls.doors,
+        doors={**door_walls.doors, **configured_doors},
         doorway_centers=door_walls.doorway_centers,
         colliders=ccol.collision_set(
-            [*door_walls.doors.values(), *door_clearances],
+            [*door_walls.doors.values(), *door_clearances, *configured_doors.values(), *configured_clearances],
             cache=door_walls.colliders,
         ),
+        configured_openings=tuple(opening_records),
+        clearance_objects=tuple(configured_clearances),
     )
 
 
@@ -996,6 +1153,7 @@ def house_unfurnished_rand(
     floor_materials: list[pf.Material] | None = None,
     wall_materials: list[pf.Material] | None = None,
     boundary_rings: PolygonRings | None = None,
+    opening_specs: tuple[OpeningSpec, ...] | None = None,
 ) -> HouseResult:
     """Dress a house shell with surface, wall, ceiling, and lighting options.
 
@@ -1088,6 +1246,7 @@ def house_unfurnished_rand(
         height,
         door_open_angle_deg=door_open_angle_deg,
         room_wall_materials=room_wall_materials,
+        opening_specs=opening_specs,
     )
     sky = sky_lighting.sky_hosek_wilkie_with_sun_lamp_rand(rng_sky)
     storage_objects = _unique_objects([*walls.storage_containers, *walls.supports])
@@ -1184,4 +1343,10 @@ def house_unfurnished_rand(
         dimensions=shape.dimensions,
         colliders=colliders,
         environment=sky.environment,
+        configured_openings=walls.configured_openings,
+        opening_walls=tuple(
+            {"wall": plane.wall_index, "start": plane.start, "end": plane.end, "length": plane.length}
+            for plane in sorted(shape.planes_exterior, key=lambda plane: plane.wall_index)
+        ) if boundary_rings is not None else (),
+        opening_clearances=walls.clearance_objects,
     )

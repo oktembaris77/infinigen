@@ -40,6 +40,23 @@ def passage_regions(
     )
 
 
+def entrance_reachable(
+    regions: Iterable[BaseGeometry],
+    position: tuple[float, float],
+    inward: tuple[float, float],
+    width: float = DEFAULT_PASSAGE_WIDTH,
+) -> bool:
+    """Check an inside approach point in a connected usable passage region."""
+    depth = width / 2 + 0.05
+    point = shapely.Point(
+        position[0] + depth * inward[0], position[1] + depth * inward[1]
+    )
+    return any(
+        part.buffer(0.002).covers(point) and not part.buffer(-width / 2).is_empty
+        for part in regions
+    )
+
+
 def audit_polygon_passage(
     region: BaseGeometry,
     obstacles: Iterable[BaseGeometry],

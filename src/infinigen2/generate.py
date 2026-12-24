@@ -209,6 +209,12 @@ def get_parser():
     )
 
     parser.add_argument(
+        "--openings",
+        type=Path,
+        help="JSON file with explicit door and window placements on indexed room walls",
+    )
+
+    parser.add_argument(
         "--displacement_mode",
         type=str,
         choices=[m.name for m in DisplacementMode],
@@ -630,6 +636,8 @@ def _unpack_scene(result, data: dict):
         data["tv_viewing_checks"] = getattr(result, "tv_viewing_checks", None)
         data["seating_attempts"] = getattr(result, "seating_attempts", None)
         data["boundary_rings"] = getattr(result, "boundary_rings", None)
+        data["configured_openings"] = getattr(result, "configured_openings", ())
+        data["opening_walls"] = getattr(result, "opening_walls", ())
     data["cameras"] += getattr(result, "cameras", [])
     data["lights"] += getattr(result, "lights", [])
     if getattr(result, "environment", None) is not None:
@@ -690,7 +698,9 @@ def _evaluate_layout(
 
     groups = data.get("semantic_objects", {})
     boundary_rings = data.get("boundary_rings")
-    validation = validate_livingroom(groups, data.get("colliders"), boundary_rings)
+    validation = validate_livingroom(
+        groups, data.get("colliders"), boundary_rings, data.get("configured_openings", ())
+    )
     if not score:
         return validation, None
 
@@ -879,6 +889,7 @@ def _main():  # noqa: C901
         or args.clutter_level is not None
         or args.score_layout
         or args.room_shape is not None
+        or args.openings is not None
     ):
         parser.error("Layout checks require generated scene geometry")
 
@@ -892,6 +903,15 @@ def _main():  # noqa: C901
         context.set_error_modes(context.parse_error_modes(args.error_severity))
     except ValueError as e:
         parser.error(str(e))
+
+    opening_specs = None
+    if args.openings is not None:
+        from infinigen2.scenes.house.openings import parse_openings
+
+        try:
+            opening_specs = parse_openings(json.loads(args.openings.read_text()))
+        except (OSError, TypeError, ValueError) as exc:
+            parser.error(f"Invalid --openings file: {exc}")
 
     seed = args.seed if args.seed is not None else int.from_bytes(os.urandom(8), "big")
     rng = np.random.default_rng(seed)
@@ -947,6 +967,7 @@ def _main():  # noqa: C901
         clutter_level=args.clutter_level,
         score_layout=args.score_layout,
         room_shape=args.room_shape,
+        opening_specs=opening_specs,
     )
 
     if args.trace is not None:
@@ -961,10 +982,14 @@ def _main():  # noqa: C901
         return
 
     resolved_generators = _resolve_all_generators(args.generators)
-    if args.room_shape is not None and not any(
-        "room_shape" in inspect.signature(func).parameters for _, _, func in resolved_generators
+    for option, requested, parameter in (
+        ("--room-shape", args.room_shape, "room_shape"),
+        ("--openings", args.openings, "opening_specs"),
     ):
-        parser.error("--room-shape requires a room generator that accepts polygon outlines")
+        if requested is not None and not any(
+            parameter in inspect.signature(func).parameters for _, _, func in resolved_generators
+        ):
+            parser.error(f"{option} requires a compatible room generator")
     try:
         results = execute_generators(
             output_folder=args.output,
@@ -1049,6 +1074,9 @@ def _main():  # noqa: C901
         metadata["layout_validation"] = validation
     if results.get("boundary_rings") is not None:
         metadata["room_boundary_rings"] = results["boundary_rings"]
+        metadata["room_walls"] = results["opening_walls"]
+    if opening_specs is not None:
+        metadata["configured_openings"] = results.get("configured_openings", ())
     if results.get("seating_attempts") is not None:
         metadata["seating_attempts"] = results["seating_attempts"]
     tv_viewing_checks = results.get("tv_viewing_checks")

@@ -12,6 +12,7 @@ import procfunc as pf
 from infinigen2.lighting import sky_lighting
 from infinigen2.objects import window
 from infinigen2.scenes.house.floor_plan import PolygonRings, house_room_polygon
+from infinigen2.scenes.house.openings import OpeningSpec
 from infinigen2.scenes.house.room_outline import room_outline
 from infinigen2.scenes.placement import collision as ccol
 from infinigen2.scenes.placement.polygon_clearance import (
@@ -116,6 +117,8 @@ class RoomResult(NamedTuple):
     tv_viewing_checks: list[dict] | None = None
     seating_attempts: int | None = None
     boundary_rings: PolygonRings | None = None
+    configured_openings: tuple[dict, ...] = ()
+    opening_walls: tuple[dict, ...] = ()
 
 
 @pf.tracer.grammar
@@ -373,7 +376,10 @@ def _kitchen_dimensions_rand(rng: pf.RNG) -> pf.Vector:
     return pf.Vector((width, depth, height))
 
 
-def _polygon_room_unfurnished(rng: pf.RNG, dimensions: pf.Vector, room_shape: str) -> RoomResult:
+def _polygon_room_unfurnished(
+    rng: pf.RNG, dimensions: pf.Vector, room_shape: str,
+    opening_specs: tuple[OpeningSpec, ...] | None,
+) -> RoomResult:
     from infinigen2.scenes.house.unfurnished import house_unfurnished_rand
 
     outline = room_outline(room_shape, float(dimensions.x), float(dimensions.y))
@@ -383,8 +389,14 @@ def _polygon_room_unfurnished(rng: pf.RNG, dimensions: pf.Vector, room_shape: st
         height=float(dimensions.z),
         wall_thickness=ROOM_WALL_THICKNESS,
         boundary_rings=outline,
+        opening_specs=opening_specs,
     )
     room = house.rooms[0]
+    by_name = {obj.item().name: obj for obj in house.all_objects}
+    configured = {
+        kind: [by_name[record["object_name"]] for record in house.configured_openings if record["kind"] == kind]
+        for kind in ("door", "window")
+    }
     return RoomResult(
         all_objects=house.all_objects,
         cameras=house.cameras,
@@ -401,8 +413,12 @@ def _polygon_room_unfurnished(rng: pf.RNG, dimensions: pf.Vector, room_shape: st
             "floor": [room.floor],
             "ceiling": [room.ceiling],
             "wall": room.walls,
+            "door_clearance": list(house.opening_clearances),
+            **configured,
         },
         boundary_rings=room.boundary_rings,
+        configured_openings=house.configured_openings,
+        opening_walls=house.opening_walls,
     )
 
 
@@ -415,15 +431,16 @@ def room_unfurnished_rand(
     n_plain_walls: int = 0,
     plain_wall_offset: int = 0,
     room_shape: str | None = None,
+    opening_specs: tuple[OpeningSpec, ...] | None = None,
 ) -> RoomResult:
     """`n_plain_walls` non-door walls, counted from `plain_wall_offset`, stay
     featureless and are returned as `plain_wall_planes`."""
     del frame_start, frame_end
-    if room_shape is not None:
+    if room_shape is not None or opening_specs is not None:
         if dimensions is None:
             rng_dimensions, rng = rng.spawn(2)
             dimensions = _livingroom_dimensions_rand(rng_dimensions)
-        return _polygon_room_unfurnished(rng, dimensions, room_shape)
+        return _polygon_room_unfurnished(rng, dimensions, room_shape or "rectangle", opening_specs)
     (
         rng_shape,
         rng_materials,
@@ -788,6 +805,7 @@ def room_livingroom_rand(
     clutter_level: int | None = None,
     score_layout: bool = False,
     room_shape: str | None = None,
+    opening_specs: tuple[OpeningSpec, ...] | None = None,
 ) -> RoomResult:
     (
         rng_dimensions,
@@ -807,6 +825,7 @@ def room_livingroom_rand(
         frame_start=frame_start,
         frame_end=frame_end,
         room_shape=room_shape,
+        opening_specs=opening_specs,
     )
     region = house_room_polygon(room.boundary_rings) if room.boundary_rings else None
 
@@ -967,6 +986,8 @@ def room_livingroom_rand(
         tv_viewing_checks=tv_viewing_checks,
         seating_attempts=seating_attempts,
         boundary_rings=room.boundary_rings,
+        configured_openings=room.configured_openings,
+        opening_walls=room.opening_walls,
     )
 
 
