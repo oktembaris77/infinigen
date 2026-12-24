@@ -18,6 +18,7 @@ from infinigen2.scenes.placement import collision as ccol
 from infinigen2.scenes.placement.culling import keep_non_colliding, keep_unobstructed
 from infinigen2.scenes.placement.distribute import instances_along_line
 from infinigen2.scenes.placement.snap import snap_to_plane
+from infinigen2.scenes.room.tv_viewing import tv_view_score, viewing_blockers
 from infinigen2.scenes.setup_utils import (
     MeshResult,
     back_face_grounded,
@@ -59,6 +60,7 @@ class TVSetupResult(NamedTuple):
     mesh: pf.MeshObject
     tv: pf.MeshObject
     all_objects: list[pf.MeshObject]
+    screen_diagonal: float
 
 
 def tv_setup_rand(rng: pf.RNG) -> TVSetupResult:
@@ -92,6 +94,7 @@ def tv_setup_rand(rng: pf.RNG) -> TVSetupResult:
         mesh=storage_result.mesh,
         tv=tv_result.mesh,
         all_objects=[storage_result.mesh, tv_result.mesh],
+        screen_diagonal=float(diagonal),
     )
 
 
@@ -114,7 +117,12 @@ def tv_setup_wall_rand(
     rng: pf.RNG,
     wall_planes: list[pf.MeshObject],
     colliders: ccol.CollisionSet,
+    viewing_sofas: list[SofaResult] | None = None,
+    clearance_helpers: tuple[pf.MeshObject, ...] = (),
 ) -> list[TVSetupResult]:
+    if viewing_sofas is not None and not viewing_sofas:
+        return []
+
     rng_tv, rng_margin, rng_place = rng.spawn(3)
     tv_setup = tv_setup_rand(rng_tv)
     wall_margin = pf.random.uniform(rng_margin, 0.03, 0.10)
@@ -125,6 +133,22 @@ def tv_setup_wall_rand(
         colliders=colliders,
         wall_margin=wall_margin,
     )
+    rank = None
+    if viewing_sofas is not None:
+        viewing_positions = [
+            (sofa, viewing_blockers(sofa, colliders, clearance_helpers))
+            for sofa in viewing_sofas
+        ]
+
+        def rank_candidate(_: pf.MeshObject) -> float | None:
+            scores = (
+                tv_view_score(sofa, tv_setup.tv, tv_setup.screen_diagonal, blockers)
+                for sofa, blockers in viewing_positions
+            )
+            return max((score for score in scores if score is not None), default=None)
+
+        rank = rank_candidate
+
     placed_tv = retry_place(
         rng_place,
         tv_setup,
@@ -132,6 +156,7 @@ def tv_setup_wall_rand(
         snap_back_front,
         attempts=12,
         accept_fn=accepted,
+        rank_fn=rank,
         parents=wall_planes,
         margin=wall_margin,
     )

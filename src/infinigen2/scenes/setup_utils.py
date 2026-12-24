@@ -196,19 +196,31 @@ def retry_place(
     place_fn: Callable[..., None],
     attempts: int = 7,
     accept_fn: Callable[[pf.MeshObject], bool] | None = None,
+    rank_fn: Callable[[pf.MeshObject], float | None] | None = None,
     **kwargs,
 ) -> MR | None:
     """Re-pose `child` with `place_fn` until it clears the existing `colliders`
     (and satisfies `accept_fn`, if given), or give up and return None. Reads
     `colliders` but never extends it; keep_non_colliding owns updates and
-    intra-batch collisions.
+    intra-batch collisions. With a rank function, try the full budget and
+    keep the highest-scoring valid pose. A None score rejects the pose.
     """
+    best_score = None
+    best_pose = None
     for r in rng.spawn(attempts):
         place_fn(r, child, **kwargs)
         if ccol.intersection_test(colliders, child.mesh):
             continue
         if accept_fn is not None and not accept_fn(child.mesh):
             continue
+        if rank_fn is None:
+            return child
+        score = rank_fn(child.mesh)
+        if score is not None and (best_score is None or score > best_score):
+            best_score = score
+            best_pose = child.mesh.item().matrix_world.copy()
+    if best_pose is not None:
+        child.mesh.item().matrix_world = best_pose
         return child
     child.mesh.item().name = child.mesh.item().name + "_FAILED_PLACEMENT"
     return None

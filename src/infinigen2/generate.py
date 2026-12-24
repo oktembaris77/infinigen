@@ -168,6 +168,12 @@ def get_parser():
     )
 
     parser.add_argument(
+        "--require-tv-viewing",
+        action="store_true",
+        help="Place a living-room TV only when at least one sofa has a suitable view",
+    )
+
+    parser.add_argument(
         "--displacement_mode",
         type=str,
         choices=[m.name for m in DisplacementMode],
@@ -580,6 +586,7 @@ def _unpack_scene(result, data: dict):
     data["all_objects"] = result.all_objects
     if pf.context.globals.current_trace_level is None:
         data["semantic_objects"] = getattr(result, "semantic_objects", None) or {}
+        data["tv_viewing_checks"] = getattr(result, "tv_viewing_checks", None)
     data["cameras"] += getattr(result, "cameras", [])
     data["lights"] += getattr(result, "lights", [])
     if getattr(result, "environment", None) is not None:
@@ -792,8 +799,8 @@ def _main():  # noqa: C901
         list_command.main()
         return
 
-    if args.trace is not None and args.validate_layout:
-        parser.error("--validate-layout requires generated scene geometry")
+    if args.trace is not None and (args.validate_layout or args.require_tv_viewing):
+        parser.error("Layout checks require generated scene geometry")
 
     if not args.generators:
         parser.error("the following arguments are required: generators")
@@ -855,6 +862,7 @@ def _main():  # noqa: C901
         render_skip_existing=slurm_restart_count > 0,
         focal_length_mm=args.focal_length_mm,
         camera_indices=args.cameras,
+        require_tv_viewing=args.require_tv_viewing,
     )
 
     if args.trace is not None:
@@ -937,6 +945,15 @@ def _main():  # noqa: C901
     }
     if validation is not None:
         metadata["layout_validation"] = validation
+    tv_viewing_checks = results.get("tv_viewing_checks")
+    tv_viewing_failed = False
+    if tv_viewing_checks is not None:
+        tv_viewing_failed = any(check["status"] == "FAIL" for check in tv_viewing_checks)
+        viewing_status = "FAIL" if tv_viewing_failed else "PASS"
+        metadata["tv_viewing"] = {
+            "status": viewing_status if tv_viewing_checks else "N/A",
+            "checks": tv_viewing_checks,
+        }
     with open(args.output / "metadata.json", "w") as f:
         json.dump(metadata, f, indent=2)
 
@@ -944,7 +961,7 @@ def _main():  # noqa: C901
         for f in frames:
             print(f)
 
-    if validation is not None and validation["status"] == "FAIL":
+    if tv_viewing_failed or (validation is not None and validation["status"] == "FAIL"):
         raise SystemExit(1)
 
 

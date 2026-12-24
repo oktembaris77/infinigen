@@ -42,6 +42,7 @@ from infinigen2.scenes.room.sofa_setup import (
     sofa_setup_wall_rand,
     tv_setup_wall_rand,
 )
+from infinigen2.scenes.room.tv_viewing import tv_view_score, viewing_blockers
 from infinigen2.scenes.room.wall_base import (
     ROOM_SUBSURF_LEVELS,
     WallResult,
@@ -101,6 +102,7 @@ class RoomResult(NamedTuple):
     wall_planes: list[pf.MeshObject]
     plain_wall_planes: list[pf.MeshObject] = []
     semantic_objects: dict[str, list[pf.MeshObject]] | None = None
+    tv_viewing_checks: list[dict] | None = None
 
 
 @pf.tracer.grammar
@@ -575,6 +577,7 @@ def room_livingroom_rand(
     dimensions: pf.Vector | None = None,
     frame_start: int = 1,
     frame_end: int = 1,
+    require_tv_viewing: bool = False,
 ) -> RoomResult:
     (
         rng_dimensions,
@@ -621,8 +624,13 @@ def room_livingroom_rand(
     )
     sofa_setup = sofa_func(rng_sofa_setup)
     colliders = _with_objects(room.colliders, sofa_setup.all_objects)
+    clearance_helpers = tuple((room.semantic_objects or {}).get("door_clearance", ()))
     tv_setups = tv_setup_wall_rand(
-        rng_tv, wall_planes=room.wall_planes, colliders=colliders
+        rng_tv,
+        wall_planes=room.wall_planes,
+        colliders=colliders,
+        viewing_sofas=sofa_setup.sofas if require_tv_viewing else None,
+        clearance_helpers=clearance_helpers,
     )
     tv_objects = [obj for setup in tv_setups for obj in setup.all_objects]
     tv_storages = [setup.mesh for setup in tv_setups]
@@ -720,6 +728,26 @@ def room_livingroom_rand(
             monitor=desk_setup.monitors,
         )
 
+    tv_viewing_checks = None
+    if require_tv_viewing:
+        tv_viewing_checks = []
+        for setup in tv_setups:
+            viewers = []
+            for sofa in sofa_setup.sofas:
+                blockers = viewing_blockers(
+                    sofa, small_result.colliders, (*clearance_helpers, setup.tv)
+                )
+                score = tv_view_score(sofa, setup.tv, setup.screen_diagonal, blockers)
+                if score is not None:
+                    viewers.append(sofa.mesh.item().name)
+            tv_viewing_checks.append(
+                {
+                    "tv": setup.tv.item().name,
+                    "viewers": viewers,
+                    "status": "PASS" if viewers else "FAIL",
+                }
+            )
+
     return RoomResult(
         all_objects=small_result.all_objects,
         cameras=room.cameras,
@@ -732,6 +760,7 @@ def room_livingroom_rand(
         storages=storages,
         wall_planes=room.wall_planes,
         semantic_objects=semantic_objects,
+        tv_viewing_checks=tv_viewing_checks,
     )
 
 
