@@ -222,6 +222,8 @@ def get_parser():
 
     parser.add_argument("--equip-kitchen", action="store_true", help="Place a cooktop and refrigerator")
 
+    parser.add_argument("--dining-access", action="store_true", help="Preserve dining chair pullback space")
+
     parser.add_argument(
         "--displacement_mode",
         type=str,
@@ -707,6 +709,10 @@ def _evaluate_layout(
 
     groups = data.get("semantic_objects", {})
     boundary_rings = data.get("boundary_rings")
+    if "dining_furniture" in groups:
+        from infinigen2.scenes.placement.dining_validation import validate_diningroom
+
+        return validate_diningroom(groups), None
     if "kitchen_furniture" in groups:
         from infinigen2.scenes.placement.kitchen_validation import validate_kitchen
 
@@ -912,6 +918,7 @@ def _main():  # noqa: C901
         or args.openings is not None
         or args.bedroom_access
         or args.equip_kitchen
+        or args.dining_access
     ):
         parser.error("Layout checks require generated scene geometry")
 
@@ -992,6 +999,7 @@ def _main():  # noqa: C901
         opening_specs=opening_specs,
         enforce_bedroom_access=args.bedroom_access,
         equip_kitchen=args.equip_kitchen,
+        dining_access=args.dining_access,
     )
 
     if args.trace is not None:
@@ -1011,6 +1019,7 @@ def _main():  # noqa: C901
         ("--openings", args.openings, "opening_specs"),
         ("--bedroom-access", args.bedroom_access or None, "enforce_bedroom_access"),
         ("--equip-kitchen", args.equip_kitchen or None, "equip_kitchen"),
+        ("--dining-access", args.dining_access or None, "dining_access"),
     ):
         if requested is not None and not any(
             parameter in inspect.signature(func).parameters for _, _, func in resolved_generators

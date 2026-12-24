@@ -376,6 +376,7 @@ def table_dining_setup_rand(
     colliders: ccol.CollisionSet | None = None,
     region: shapely.Polygon | None = None,
     table_length: float | None = None,
+    check_pullback: bool = False,
 ) -> DiningTableSetupResult:
     """Place a dining table in clear floor space and arrange chairs around it."""
     del wall_planes
@@ -404,7 +405,35 @@ def table_dining_setup_rand(
         region,
         clearance=clearance,
     )
-    return _seated_table_rand(rng_seat, placed, colliders)
+    arrange = _arrange_chairs
+    if check_pullback:
+        from infinigen2.scenes.placement.dining_validation import (
+            chair_faces_table,
+            chair_pullback_clear,
+        )
+        from infinigen2.scenes.placement.polygon_clearance import world_footprint
+
+        floor = region if region is not None else shapely.box(
+            bbox_min.x, bbox_min.y, bbox_max.x, bbox_max.y
+        )
+        clearance = [
+            world_footprint(obj) for obj in colliders.objs
+            if obj.item().name.startswith("door_affordance_collider")
+        ]
+
+        def arrange(rng, table):
+            chairs = _arrange_chairs(rng, table)
+            footprints = {chair.item(): world_footprint(chair) for chair in chairs}
+            return [
+                chair for chair in chairs
+                if chair_faces_table(chair, table)
+                and chair_pullback_clear(
+                    chair, floor,
+                    clearance + [value for obj, value in footprints.items() if obj != chair.item()],
+                )
+            ]
+
+    return _seated_table_rand(rng_seat, placed, colliders, arrange)
 
 
 def _arrange_chairs(rng: pf.RNG, parent: pf.MeshObject) -> list[pf.MeshObject]:
@@ -431,7 +460,7 @@ def _middle_decorations_rand(rng: pf.RNG, parent: pf.MeshObject) -> list[MeshRes
 
 
 def _seated_table_rand(
-    rng: pf.RNG, placed: MeshResult | None, colliders: ccol.CollisionSet
+    rng: pf.RNG, placed: MeshResult | None, colliders: ccol.CollisionSet, arrange=_arrange_chairs
 ) -> DiningTableSetupResult:
     """Arrange chairs and middle decorations around `placed`, culling chairs that
     collide; an unplaced table yields an empty setup."""
@@ -443,7 +472,7 @@ def _seated_table_rand(
     for placed_table in tables:
         # colliders here excludes the table so the obstruction ray hits the wall behind it
         chair_objs, _ = place_surrounding(
-            rng_setup, placed_table.mesh, _arrange_chairs, colliders
+            rng_setup, placed_table.mesh, arrange, colliders
         )
         logger.info(f"Kept {len(chair_objs)} dining chairs after obstruction/collision")
         middle_decorations = _middle_decorations_rand(rng_middle, placed_table.mesh)

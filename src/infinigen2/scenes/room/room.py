@@ -1003,6 +1003,7 @@ def room_diningroom_rand(
     dimensions: pf.Vector | None = None,
     frame_start: int = 1,
     frame_end: int = 1,
+    dining_access: bool = False,
 ) -> RoomResult:
     (
         rng_dimensions,
@@ -1027,8 +1028,14 @@ def room_diningroom_rand(
         bbox_min=pf.Vector((0.0, 0.0, 0.0)),
         bbox_max=dimensions,
         colliders=room.colliders,
+        check_pullback=dining_access,
     )
     colliders = _with_objects(room.colliders, dining_setup.all_objects)
+    if dining_access:
+        from infinigen2.scenes.placement.dining_validation import chair_pullback_keepout
+
+        clearance = [chair_pullback_keepout(chair) for chair in dining_setup.dining_chairs]
+        colliders = _with_objects(colliders, clearance)
     storage_setup = wall_storage_setup_rand(
         rng_storage,
         wall_planes=room.wall_planes,
@@ -1079,6 +1086,15 @@ def room_diningroom_rand(
         supports=supports,
         storages=storages,
         wall_planes=room.wall_planes,
+        semantic_objects={
+            **(room.semantic_objects or {}),
+            "dining_table": [table.mesh for table in dining_setup.dining_tables],
+            "dining_chair": dining_setup.dining_chairs,
+            "dining_storage": storage_setup.storages,
+            "dining_furniture": furniture,
+            "floor_decoration": floor_result.all_objects[len(room.all_objects) + len(furniture):],
+            "decoration": all_objects[len(room.all_objects) + len(furniture):],
+        },
     )
 
 
