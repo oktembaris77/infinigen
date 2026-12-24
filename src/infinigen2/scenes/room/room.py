@@ -21,6 +21,7 @@ from infinigen2.scenes.placement.polygon_clearance import (
     footprint_inside,
     world_footprint,
 )
+from infinigen2.scenes.placement.retry import repeat_attempts
 from infinigen2.scenes.room.bathroom_setup import bathroom_setup_rand
 from infinigen2.scenes.room.bed_setup import bed_setup_multi_rand, bed_setup_rand
 from infinigen2.scenes.room.bedroom_access import (
@@ -801,6 +802,19 @@ def _polygon_storage_acceptor(region, sofa_setup: SofaSetupResult, other: list[p
     return accept
 
 
+def _place_mixed_office_desk(rng, walls, colliders):
+    def attempt(attempt_rng):
+        return desk_setup_rand(
+            attempt_rng,
+            dimensions=pf.Vector((0.58, 1.05, 0.74)),
+            wall_planes=walls,
+            colliders=colliders,
+            require_monitor=True,
+        )
+
+    return repeat_attempts(attempt, rng, 3)
+
+
 @pf.tracer.grammar
 def room_livingroom_rand(
     rng: pf.RNG,
@@ -811,6 +825,7 @@ def room_livingroom_rand(
     retry_livingroom: bool = False,
     clutter_level: int | None = None,
     score_layout: bool = False,
+    mixed_office: bool = False,
     room_shape: str | None = None,
     opening_specs: tuple[OpeningSpec, ...] | None = None,
 ) -> RoomResult:
@@ -837,6 +852,7 @@ def room_livingroom_rand(
     region = house_room_polygon(room.boundary_rings) if room.boundary_rings else None
 
     clearance_helpers = tuple((room.semantic_objects or {}).get("door_clearance", ()))
+    retry_livingroom = retry_livingroom or mixed_office
     require_tv_viewing = require_tv_viewing or retry_livingroom
     sofa_setup, tv_setups, seating_attempts = _livingroom_seating(
         rng, rng_sofa, rng_tv, room, region, clearance_helpers, require_tv_viewing, retry_livingroom
@@ -851,12 +867,13 @@ def room_livingroom_rand(
     desk_supports = []
     desk_storages = []
     rng_desk_active, rng_desk_setup = rng_desk.spawn(2)
-    if pf.control.choice(rng_desk_active, [(False, 2.0), (True, 1.0)]):
-        desk_setup = desk_setup_rand(
-            rng_desk_setup,
-            wall_planes=room.wall_planes,
-            colliders=colliders,
-        )
+    if mixed_office or pf.control.choice(rng_desk_active, [(False, 2.0), (True, 1.0)]):
+        if mixed_office:
+            desk_setup = _place_mixed_office_desk(rng_desk_setup, room.wall_planes, colliders)
+        else:
+            desk_setup = desk_setup_rand(
+                rng_desk_setup, wall_planes=room.wall_planes, colliders=colliders
+            )
         if desk_setup is not None:
             desk_objects = desk_setup.all_objects
             desk_containers = desk_setup.storage_containers
@@ -964,6 +981,9 @@ def room_livingroom_rand(
             monitor=desk_setup.monitors,
         )
 
+    if mixed_office:
+        semantic_objects["mixed_office"] = desk_objects
+
     tv_viewing_checks = None
     if require_tv_viewing or score_layout:
         tv_viewing_checks = [
@@ -995,6 +1015,38 @@ def room_livingroom_rand(
         boundary_rings=room.boundary_rings,
         configured_openings=room.configured_openings,
         opening_walls=room.opening_walls,
+    )
+
+
+@pf.tracer.grammar
+def room_office_rand(
+    rng: pf.RNG,
+    dimensions: pf.Vector | None = None,
+    frame_start: int = 1,
+    frame_end: int = 1,
+) -> RoomResult:
+    dimensions_rng, room_rng, desk_rng = rng.spawn(3)
+    if dimensions is None:
+        dimensions = _livingroom_dimensions_rand(dimensions_rng)
+    room = room_unfurnished_rand(
+        room_rng, dimensions, frame_start=frame_start, frame_end=frame_end
+    )
+    desk = desk_setup_rand(
+        desk_rng, wall_planes=room.wall_planes, colliders=room.colliders,
+        require_monitor=True,
+    )
+    objects = [] if desk is None else desk.all_objects
+    groups = {
+        **(room.semantic_objects or {}),
+        "office_furniture": objects,
+        "desk": [] if desk is None else [desk.desk],
+        "chair": [] if desk is None else [desk.chair],
+        "monitor": [] if desk is None else desk.monitors,
+    }
+    return room._replace(
+        all_objects=room.all_objects + objects,
+        colliders=_with_objects(room.colliders, objects),
+        semantic_objects=groups,
     )
 
 

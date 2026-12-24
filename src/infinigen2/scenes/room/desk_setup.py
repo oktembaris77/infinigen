@@ -115,6 +115,7 @@ def desk_setup_rand(
     wall_planes: list[pf.MeshObject] | None = None,
     colliders: ccol.CollisionSet | None = None,
     attempts: int = 12,
+    require_monitor: bool = False,
 ) -> DeskSetupResult | None:
     """A desk and chair, snapped to a wall when wall planes are supplied."""
     if colliders is None:
@@ -163,8 +164,13 @@ def desk_setup_rand(
         rng_monitor_choice,
         [(_desk_monitor_rand, 2.0), (lambda *_: [], 1.0)],
     )
+    if require_monitor:
+        monitor_fn = _desk_monitor_rand
     monitors = monitor_fn(rng_monitor, desk_result.mesh, dimensions)
     monitors, _ = keep_non_colliding(monitors, colliders, key=lambda mesh: mesh)
+
+    if require_monitor and not monitors:
+        return None
 
     chair_colliders = ccol.collision_set(
         [*colliders.objs, desk_result.mesh, *monitors],

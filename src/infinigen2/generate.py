@@ -226,6 +226,8 @@ def get_parser():
 
     parser.add_argument("--bathroom-access", action="store_true", help="Place an accessible bath or shower")
 
+    parser.add_argument("--mixed-office", action="store_true", help="Require a desk workspace in the living room")
+
     parser.add_argument(
         "--displacement_mode",
         type=str,
@@ -712,6 +714,18 @@ def _evaluate_layout(
 
     groups = data.get("semantic_objects", {})
     boundary_rings = data.get("boundary_rings")
+    if "office_furniture" in groups or "mixed_office" in groups:
+        from infinigen2.scenes.placement.office_validation import validate_office
+
+        office = validate_office(groups, data.get("colliders"))
+        if "mixed_office" in groups:
+            livingroom = validate_livingroom(
+                groups, data.get("colliders"), boundary_rings, data.get("configured_openings", ())
+            )
+            office["checks"].extend(livingroom["checks"])
+            if livingroom["status"] == "FAIL":
+                office["status"] = "FAIL"
+        return office, None
     if "bathroom_furniture" in groups:
         from infinigen2.scenes.placement.bathroom_validation import validate_bathroom
 
@@ -929,6 +943,7 @@ def _main():  # noqa: C901
         or args.equip_kitchen
         or args.dining_access
         or args.bathroom_access
+        or args.mixed_office
     ):
         parser.error("Layout checks require generated scene geometry")
 
@@ -1011,6 +1026,7 @@ def _main():  # noqa: C901
         equip_kitchen=args.equip_kitchen,
         dining_access=args.dining_access,
         bathroom_access=args.bathroom_access,
+        mixed_office=args.mixed_office,
     )
 
     if args.trace is not None:
@@ -1032,6 +1048,7 @@ def _main():  # noqa: C901
         ("--equip-kitchen", args.equip_kitchen or None, "equip_kitchen"),
         ("--dining-access", args.dining_access or None, "dining_access"),
         ("--bathroom-access", args.bathroom_access or None, "bathroom_access"),
+        ("--mixed-office", args.mixed_office or None, "mixed_office"),
     ):
         if requested is not None and not any(
             parameter in inspect.signature(func).parameters for _, _, func in resolved_generators
@@ -1062,7 +1079,7 @@ def _main():  # noqa: C901
     generator_times = results.get("generator_times", {})
     scene_objects = _record_scene_object_identity(results)
     validation = quality = None
-    if args.validate_layout or args.score_layout or args.bathroom_access:
+    if args.validate_layout or args.score_layout or args.bathroom_access or args.mixed_office:
         validation, quality = _evaluate_layout(
             results,
             score=args.score_layout,

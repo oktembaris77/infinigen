@@ -750,6 +750,10 @@
   },
   {
     "category": "Scene",
+    "name": "infinigen2.scenes.room.room.room_office_rand"
+  },
+  {
+    "category": "Scene",
     "name": "infinigen2.scenes.room.room.room_diningroom_rand"
   },
   {
