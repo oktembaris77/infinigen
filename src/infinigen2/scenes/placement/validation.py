@@ -1,0 +1,123 @@
+# Copyright (C) 2026, Princeton University.
+# This source code is licensed under the BSD 3-Clause license found in the LICENSE file in the root directory of this source tree.
+
+from dataclasses import asdict, dataclass
+from typing import Literal
+
+import numpy as np
+import procfunc as pf
+import shapely
+
+from infinigen2.scenes.placement import collision as ccol
+from infinigen2.scenes.setup_utils import bbox_face_grounded
+
+BOUNDARY_TOLERANCE = 0.01
+SUPPORT_TOLERANCE = 0.03
+
+
+@dataclass(frozen=True)
+class LayoutCheck:
+    rule: str
+    status: Literal["PASS", "FAIL", "N/A"]
+    objects: list[str]
+
+
+def footprint_inside(
+    room: shapely.Polygon, obj: pf.MeshObject, tolerance: float = BOUNDARY_TOLERANCE
+) -> bool:
+    corners = pf.ops.attr.bbox_corners(obj, global_coords=True)
+    footprint = shapely.MultiPoint(corners[:, :2]).convex_hull
+    return room.buffer(tolerance).covers(footprint)
+
+
+def center_supported(
+    obj: pf.MeshObject, beneath: ccol.CollisionSet, max_gap: float = SUPPORT_TOLERANCE
+) -> bool:
+    """Probe below the center of the bottom of an object with a narrow base."""
+    lo, hi = pf.ops.attr.bbox_min_max(obj, global_coords=True)
+    origin = np.array([[(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]]])
+    hits, _, _ = ccol.raycast(beneath, origin, np.array([[0.0, 0.0, -1.0]]))
+    return bool(len(hits) and origin[0, 2] - hits[0, 2] <= max_gap)
+
+
+def validate_livingroom(
+    groups: dict[str, list[pf.MeshObject]], colliders: ccol.CollisionSet | None
+) -> dict:
+    """Inspect the final living-room arrangement using its declared object groups."""
+    if "furniture" not in groups or not groups.get("floor"):
+        return {"status": "N/A", "checks": []}
+
+    checks: list[LayoutCheck] = []
+
+    def record(rule: str, passed: bool, *objects: pf.MeshObject) -> None:
+        checks.append(
+            LayoutCheck(
+                rule, "PASS" if passed else "FAIL", [o.item().name for o in objects]
+            )
+        )
+
+    floor = groups["floor"][0]
+    floor_min, floor_max = pf.ops.attr.bbox_min_max(floor, global_coords=True)
+    region = shapely.box(*floor_min[:2], *floor_max[:2])
+    floor_colliders = ccol.collision_set([floor], cache=colliders)
+    supported = {
+        obj.item(): obj
+        for category in ("tv", "throw_pillow", "monitor")
+        for obj in groups.get(category, [])
+    }
+    rugs = {obj.item() for obj in groups.get("rug", [])}
+    bulky = [
+        obj
+        for obj in groups["furniture"]
+        if obj.item() not in supported and obj.item() not in rugs
+    ]
+    for obj in groups["furniture"]:
+        record("inside_floor_outline", footprint_inside(region, obj), obj)
+    for obj in bulky:
+        record(
+            "floor_support",
+            bbox_face_grounded(obj, floor_colliders, "bottom", SUPPORT_TOLERANCE),
+            obj,
+            floor,
+        )
+
+    walls = ccol.collision_set(groups.get("wall", []), cache=colliders)
+    for obj in bulky:
+        if walls.objs:
+            record("wall_intersection", not ccol.intersection_test(walls, obj), obj)
+    bulky_colliders = ccol.collision_set(bulky, cache=colliders)
+    if len(bulky_colliders.objs) > 1:
+        record("furniture_intersection", not ccol.any_self_collision(bulky_colliders), *bulky)
+
+    for tv in groups.get("tv", []):
+        stand = next(
+            (s for s in groups.get("tv_stand", []) if s.item() == tv.item().parent),
+            None,
+        )
+        record(
+            "tv_support",
+            stand is not None
+            and center_supported(tv, ccol.collision_set([stand], cache=colliders)),
+            *((tv,) if stand is None else (tv, stand)),
+        )
+
+    for doorway in groups.get("door_clearance", []):
+        record(
+            "door_clearance",
+            not ccol.intersection_test(bulky_colliders, doorway),
+            doorway,
+        )
+    for rule in (
+        "inside_floor_outline",
+        "floor_support",
+        "wall_intersection",
+        "furniture_intersection",
+        "tv_support",
+        "door_clearance",
+    ):
+        if not any(check.rule == rule for check in checks):
+            checks.append(LayoutCheck(rule, "N/A", []))
+    return {
+        "status": "FAIL" if any(check.status == "FAIL" for check in checks) else "PASS",
+        "checks": [asdict(check) for check in checks],
+    }

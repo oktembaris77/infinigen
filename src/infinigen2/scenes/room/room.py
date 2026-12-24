@@ -439,6 +439,11 @@ def room_unfurnished_rand(
         semantic_objects={
             "structure": structure + ceiling.backs + ceiling.sills + skirting,
             "floor": [shape.floor],
+            "wall": walls.wall_planes,
+            "door": door.decorations["door"],
+            "door_clearance": [
+                obj for obj in door.colliders.objs if obj not in door.decorations["door"]
+            ],
         },
     )
 

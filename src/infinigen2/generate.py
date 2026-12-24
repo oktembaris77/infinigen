@@ -162,6 +162,12 @@ def get_parser():
     )
 
     parser.add_argument(
+        "--validate-layout",
+        action="store_true",
+        help="Audit a generated living room and exit with status 1 for invalid layouts",
+    )
+
+    parser.add_argument(
         "--displacement_mode",
         type=str,
         choices=[m.name for m in DisplacementMode],
@@ -786,6 +792,9 @@ def _main():  # noqa: C901
         list_command.main()
         return
 
+    if args.trace is not None and args.validate_layout:
+        parser.error("--validate-layout requires generated scene geometry")
+
     if not args.generators:
         parser.error("the following arguments are required: generators")
 
@@ -872,6 +881,13 @@ def _main():  # noqa: C901
             exports.setdefault(k, []).extend(v)
     generator_times = results.get("generator_times", {})
     scene_objects = _record_scene_object_identity(results)
+    validation = None
+    if args.validate_layout:
+        from infinigen2.scenes.placement.validation import validate_livingroom
+
+        validation = validate_livingroom(
+            results.get("semantic_objects", {}), results.get("colliders")
+        )
 
     if args.save_blend:
         bake_shared_modifier_prefixes(results["objects"])
@@ -919,12 +935,17 @@ def _main():  # noqa: C901
         "render_time_sec": results.get("render_time_sec"),
         "exports": {k.value: [str(p) for p in v] for k, v in exports.items()},
     }
+    if validation is not None:
+        metadata["layout_validation"] = validation
     with open(args.output / "metadata.json", "w") as f:
         json.dump(metadata, f, indent=2)
 
     for _export_type, frames in exports.items():
         for f in frames:
             print(f)
+
+    if validation is not None and validation["status"] == "FAIL":
+        raise SystemExit(1)
 
 
 def main():
