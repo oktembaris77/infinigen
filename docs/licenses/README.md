@@ -33,3 +33,15 @@ The installed Rtree wheel reports libspatialindex 2.1.0 through its version
 API. The [matching upstream notice](https://github.com/libspatialindex/libspatialindex/blob/2.1.0/COPYING)
 is included here. The OpenCV wheel already includes a Qt 5 LGPL notice.
 Its DejaVu fonts carry copyright and license information in their name tables.
+
+## Conda runtime notice reconciliation
+
+The exact installed archives for libgcc 16.2.0, libgomp 16.2.0 and libsqlite
+3.55.0 matched the SHA-256 values in the installation records. Their archive
+metadata directories contain no `info/licenses` files. The other 22 of 25
+Conda packages provided cached notice files. Preserve the package-level
+licenses and any downstream patches for a future redistribution audit.
+
+- [GNU libgomp license text](https://gcc.gnu.org/onlinedocs/libgomp/Copying.html)
+- [GCC Runtime Library Exception](https://www.gnu.org/licenses/gcc-exception-3.1.html)
+- [SQLite public-domain declaration](https://www.sqlite.org/copyright.html)
