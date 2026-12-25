@@ -555,6 +555,7 @@ def decorate_room_small_objects_rand(
     storages: list[pf.MeshObject],
     nonstorage_collection: pf.Collection | None = None,
     storage_collection: pf.Collection | None = None,
+    require_support: bool = False,
 ) -> DecorationObjectsResult:
     (
         rng_collection_primitives,
@@ -592,6 +593,7 @@ def decorate_room_small_objects_rand(
         colliders,
         collection=storage_collection,
         density=storage_support_density,
+        require_support=require_support,
     )
     (
         rng_storage_container_density,
@@ -616,6 +618,7 @@ def decorate_room_small_objects_rand(
         density=storage_container_density,
         fraction=storage_container_fraction,
         spacing_factor=storage_container_spacing,
+        require_support=require_support,
     )
     nonstorage_support_density = pf.random.clip_gaussian(
         rng_nonstorage_support_density, 0.525, 0.175, 0.0, 1.25
@@ -630,6 +633,7 @@ def decorate_room_small_objects_rand(
         collection=nonstorage_collection,
         density=nonstorage_support_density,
         fraction=nonstorage_support_fraction,
+        require_support=require_support,
     )
     nonstorage_container_density = pf.random.clip_gaussian(
         rng_nonstorage_container_density, 0.75, 0.25, 0.0, 1.25
@@ -644,6 +648,7 @@ def decorate_room_small_objects_rand(
         collection=nonstorage_collection,
         density=nonstorage_container_density,
         fraction=nonstorage_container_fraction,
+        require_support=require_support,
     )
     placed = (
         placed_support_storages

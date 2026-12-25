@@ -519,6 +519,7 @@ def furnish_house_room_rand(
         storages=furniture.storages,
         nonstorage_collection=nonstorage_collection,
         storage_collection=storage_collection,
+        require_support=True,
     )
     n_small = len(small_result.all_objects) - len(furniture.all_objects)
     logger.info(
