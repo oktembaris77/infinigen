@@ -266,3 +266,36 @@ def test_house_group_rejects_blocked_wall(branch):
     finally:
         for obj in set(bpy.data.objects) - existing:
             bpy.data.objects.remove(obj, do_unlink=True)
+
+
+@pytest.mark.parametrize("branch", [
+    "_sofa_and_dining_setup", "_kitchen_and_dining_setup", "_bed_and_desk_setup",
+])
+def test_combined_house_rejects_obstructed_placement(branch):
+    import bpy
+    import procfunc as pf
+
+    from infinigen2.scenes.house import furnishings
+    from infinigen2.scenes.placement import collision
+    from infinigen2.scenes.setup_utils import standalone_wall_planes
+
+    existing = set(bpy.data.objects)
+    try:
+        walls = standalone_wall_planes(length=5.0)
+        blockers = []
+        for x in np.arange(-0.6, 6.8, 0.2):
+            panel = pf.ops.primitives.mesh_cube(size=1.0)
+            pf.ops.mesh.transform(panel, scale=(0.02, 12.0, 3.0))
+            panel.item().location = (x, 2.5, 1.5)
+            blockers.append(panel)
+        colliders = collision.collision_set([*walls, *blockers])
+        result = getattr(furnishings, branch)(
+            np.random.default_rng(3), shapely.box(0, 0, 6, 5), walls, 3, colliders,
+        )
+        assert not result.all_objects
+        assert {o.item().name for o in result.colliders.objs} == {
+            o.item().name for o in colliders.objs
+        }
+    finally:
+        for obj in set(bpy.data.objects) - existing:
+            bpy.data.objects.remove(obj, do_unlink=True)
