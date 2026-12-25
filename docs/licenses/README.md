@@ -12,3 +12,19 @@ versions and contents of its own distribution.
 The python-fcl 0.7.0.11 wheel contains libfcl 0.7.0, libccd with SONAME 2.0,
 and liboctomap/liboctomath 1.9.8. The libccd SONAME locates the candidate notice.
 Confirm the wheel build provenance before treating it as an exact source match.
+
+## Blender wheel and bundled assets
+
+The installed bpy 4.2.0 Linux wheel was verified against the official PyPI
+archive and its RECORD. The build reports revision bf738fd35afe. The source
+notice at that revision covers OpenEXR, OpenImageIO, MaterialX, OpenColorIO,
+FreeType and OpenUSD at the versions listed beside their notices.
+
+The installed matcap directory identifies its images as CC0 or public domain.
+The studio-world HDRIs are identified as CC0 and credited to Greg Zaal.
+The Workbench default uses the covered basic_1.exr matcap. Cycles ships a
+separate SPDX and license inventory. Keep these notices and verify the
+distribution scope of additional bundled resources individually.
+
+- [Blender notices at the installed build revision](https://github.com/blender/blender/blob/bf738fd35afe/release/license/THIRD-PARTY-LICENSES.txt)
+- [Blender wheel release](https://pypi.org/project/bpy/4.2.0/)
