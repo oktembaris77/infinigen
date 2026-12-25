@@ -38,59 +38,28 @@ def bpy_resolution() -> tuple[int, int]:
     )
 
 
-def get_calibration_matrix_K_from_blender(
-    camera: pf.CameraObject,
-) -> np.ndarray:
-    """
-    Build intrinsic camera parameters from Blender camera data
+def get_calibration_matrix_K_from_blender(camera: pf.CameraObject) -> Matrix:
+    """Convert the Blender perspective view frame to top-left-origin pixel coordinates."""
+    width, height = bpy_resolution()
+    data = camera.item().data
+    if data.type != "PERSP":
+        raise ValueError("A perspective camera is required for a pinhole calibration matrix")
 
-    Based on https://blender.stackexchange.com/questions/15102/what-is-blenders-camera-projection-matrix-model
+    frame = data.view_frame(scene=bpy.context.scene)
+    left = min(corner.x / -corner.z for corner in frame)
+    right = max(corner.x / -corner.z for corner in frame)
+    bottom = min(corner.y / -corner.z for corner in frame)
+    top = max(corner.y / -corner.z for corner in frame)
 
-    Args:
-        camera: Blender camera object
-
-    Returns:
-        K: 3x3 intrinsic camera matrix
-
-    """
-
-    camd = camera.item().data
-
-    W, H = bpy_resolution()
-    sensor_width_in_mm = camd.sensor_width
-    sensor_height_in_mm = camd.sensor_height
-    f_in_mm = camd.lens
-
-    if sensor_width_in_mm / sensor_height_in_mm != W / H:
-        vals = f"{(sensor_width_in_mm, sensor_height_in_mm, W, H)=}"
-        raise ValueError(
-            f"Camera sensor has not been properly configured, you probably need to call camera.adjust_camera_sensor on it. {vals}"
+    pixels_per_x = width / (right - left)
+    pixels_per_y = height / (top - bottom)
+    return Matrix(
+        (
+            (pixels_per_x, 0, -left * pixels_per_x),
+            (0, pixels_per_y, top * pixels_per_y),
+            (0, 0, 1),
         )
-
-    pixel_aspect_ratio = (
-        bpy.context.scene.render.pixel_aspect_x
-        / bpy.context.scene.render.pixel_aspect_y
     )
-    if camd.sensor_fit == "VERTICAL":
-        # the sensor height is fixed (sensor fit is horizontal),
-        # the sensor width is effectively changed with the pixel aspect ratio
-        s_u = W / sensor_width_in_mm / pixel_aspect_ratio  # pixels per milimeter
-        s_v = H / sensor_height_in_mm
-    else:  # 'HORIZONTAL' and 'AUTO'
-        # the sensor width is fixed (sensor fit is horizontal),
-        # the sensor height is effectively changed with the pixel aspect ratio
-        s_u = W / sensor_width_in_mm
-        s_v = H * pixel_aspect_ratio / sensor_height_in_mm
-
-    # Parameters of intrinsic calibration matrix K
-    alpha_u = f_in_mm * s_u
-    alpha_v = f_in_mm * s_v
-    u_0 = W / 2
-    v_0 = H / 2
-    skew = 0  # only use rectangular pixels
-
-    K = Matrix(((alpha_u, skew, u_0), (0, alpha_v, v_0), (0, 0, 1)))
-    return K
 
 
 # Returns camera rotation and translation matrices from Blender.

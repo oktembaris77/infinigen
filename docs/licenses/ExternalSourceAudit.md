@@ -2,15 +2,12 @@
 
 ## Camera calibration reference
 
-The BSD header and source comment in
-`src/infinigen2/util/camera_projection.py` coexist with a reference to
-rfabbri's Blender Stack Exchange answer. The current function retains the
-answer's focal-length scaling branches, explanatory comments, and matrix
-construction structure. Treat this as a potential adaptation pending
-resolution. The answer was posted in 2015 and the displayed revision is from
-2017. Stack Exchange lists CC BY-SA 3.0 for contributions from that period.
-The release record must establish independent origin, obtain compatible
-permission, or replace the implementation and verify projection equivalence.
+The former calibration implementation cited the Blender Stack Exchange
+answer below. It has been replaced by a calculation that derives the camera
+intrinsics directly from Blender Camera.view_frame. The regression test
+compares pixel coordinates against Blender world_to_camera_view across
+multiple sensor fits, pixel aspect ratios and lens shifts. The reference
+below records the provenance of the former implementation.
 
 - [Referenced answer by rfabbri](https://blender.stackexchange.com/questions/15102/what-is-blenders-camera-projection-matrix-model)
 - [Stack Exchange contribution license dates](https://stackoverflow.com/help/licensing)
