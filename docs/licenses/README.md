@@ -28,3 +28,8 @@ distribution scope of additional bundled resources individually.
 
 - [Blender notices at the installed build revision](https://github.com/blender/blender/blob/bf738fd35afe/release/license/THIRD-PARTY-LICENSES.txt)
 - [Blender wheel release](https://pypi.org/project/bpy/4.2.0/)
+
+The installed Rtree wheel reports libspatialindex 2.1.0 through its version
+API. The [matching upstream notice](https://github.com/libspatialindex/libspatialindex/blob/2.1.0/COPYING)
+is included here. The OpenCV wheel already includes a Qt 5 LGPL notice.
+Its DejaVu fonts carry copyright and license information in their name tables.
