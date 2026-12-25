@@ -23,12 +23,16 @@ from infinigen2.scenes.placement.validation import SUPPORT_TOLERANCE, center_sup
 from infinigen2.scenes.setup_utils import bbox_face_grounded
 
 
-def inward_normal(region, center):
+def doorway_approach(region, center):
     point = shapely.Point(center)
     edges = itertools.pairwise(shapely.orient_polygons(region).exterior.coords)
     start, end = min(edges, key=lambda edge: shapely.LineString(edge).distance(point))
+    # Shared doors store a wall centerline point. Clearance starts at the
+    # actual room-side edge of that wall.
+    edge = shapely.LineString([start, end])
+    position = edge.interpolate(edge.project(point))
     x, y = np.subtract(end, start)
-    return np.array([-y, x]) / np.hypot(x, y)
+    return (position.x, position.y), np.array([-y, x]) / np.hypot(x, y)
 
 
 def audit_room(room, objects):
@@ -61,7 +65,7 @@ def audit_room(room, objects):
             if collision.intersection_test(sets[a.item().name], b)
         ],
         "doors": {
-            wall: entrance_reachable(passage, center, inward_normal(region, center))
+            wall: entrance_reachable(passage, *doorway_approach(region, center))
             for wall, center in room.doorway_centers.items()
         },
     }
