@@ -58,3 +58,8 @@ until its rights are verified. Infinigen2 does not explicitly load it.
 
 - [OpenUSD v24.05 asset](https://github.com/PixarAnimationStudios/OpenUSD/blob/v24.05/pxr/imaging/hdx/textures/StinsonBeach.hdr)
 - [Pixar Stinson Beach collection and terms](https://prod.renderman.pixar.com/piper-look-dev)
+
+A file-open trace of standalone living-room JSON generation (seed 3) found
+no opens of the installed StinsonBeach.hdr. This establishes non-use for
+that command. The optional USD import path and redistribution of the
+Blender wheel remain outside that evidence.

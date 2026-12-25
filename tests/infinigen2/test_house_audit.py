@@ -167,3 +167,26 @@ def test_combined_house_continues_after_empty_bed_group(monkeypatch):
     )
     assert place_desk.call_args.args[-1] is colliders
     assert result == desk
+
+
+def test_real_wall_storage_exhaustion_preserves_colliders():
+    from infinigen2.scenes.placement import collision
+    from infinigen2.scenes.room.wall_storage_setup import wall_storage_setup_rand
+    from infinigen2.scenes.setup_utils import standalone_wall_planes
+
+    walls = standalone_wall_planes()
+    colliders = collision.collision_set(walls)
+    attempts = []
+
+    def reject(candidate, accepted):
+        assert not accepted
+        attempts.append(candidate.item().name)
+        return False
+
+    result = wall_storage_setup_rand(
+        np.random.default_rng(3), wall_planes=walls, colliders=colliders,
+        accept_layout=reject,
+    )
+    assert attempts, "Fixture must exercise the real placement predicate"
+    assert result.colliders is colliders
+    assert result.all_objects == result.storage == result.supports == []
