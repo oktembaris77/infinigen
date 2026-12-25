@@ -45,3 +45,7 @@ poses and the house wrapper returns an empty group with its original colliders.
 A dining setup whose table and floor clearance cannot fit the room bounds
 returns an empty group before sampling a center. These regressions join the
 shared-door obstruction, mounted fixture and decor support checks.
+
+A blocked-wall fixture runs the real wall-sofa, wall-anchored sofa, desk,
+multi-bed and bathroom house setup functions. Each returns no newly placed
+objects and retains the original collider membership.

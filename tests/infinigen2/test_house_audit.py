@@ -1,6 +1,7 @@
 """Check the wall-centerline to room-boundary conversion used by house audits."""
 
 import numpy as np
+import pytest
 import shapely
 
 from infinigen2.scenes.placement.polygon_clearance import (
@@ -231,6 +232,37 @@ def test_real_house_dining_omits_table_when_footprint_cannot_fit():
         )
         assert not result.all_objects
         assert not result.colliders.objs
+    finally:
+        for obj in set(bpy.data.objects) - existing:
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+
+@pytest.mark.parametrize("branch", ["_wall_anchored_sofa_setup", "_wall_sofa_setup", "_desk_setup", "_multi_bed_setup", "_bathroom_setup"])
+def test_house_group_rejects_blocked_wall(branch):
+    import bpy
+    import procfunc as pf
+
+    from infinigen2.scenes.house import furnishings
+    from infinigen2.scenes.placement import collision
+    from infinigen2.scenes.setup_utils import standalone_wall_planes
+
+    existing = set(bpy.data.objects)
+    try:
+        walls = standalone_wall_planes(length=4.0)
+        blockers = []
+        for x in (-0.6, -0.4, -0.2, 0.2, 0.4, 0.6):
+            panel = pf.ops.primitives.mesh_cube(size=1.0)
+            pf.ops.mesh.transform(panel, scale=(0.02, 12.0, 3.0))
+            panel.item().location = (x, 2, 1.5)
+            blockers.append(panel)
+        colliders = collision.collision_set([*walls, *blockers])
+        result = getattr(furnishings, branch)(
+            np.random.default_rng(3), shapely.box(0, 0, 4, 4), walls, 3, colliders,
+        )
+        assert not result.all_objects
+        assert {o.item().name for o in result.colliders.objs} == {
+            o.item().name for o in colliders.objs
+        }
     finally:
         for obj in set(bpy.data.objects) - existing:
             bpy.data.objects.remove(obj, do_unlink=True)
