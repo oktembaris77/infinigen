@@ -2,8 +2,10 @@
 # This source code is licensed under the BSD 3-Clause license found in the LICENSE file in the root directory of this source tree.
 
 from collections.abc import Iterable
+from itertools import pairwise
 from math import isfinite
 
+import numpy as np
 import procfunc as pf
 import shapely
 from shapely.geometry.base import BaseGeometry
@@ -38,6 +40,18 @@ def passage_regions(
     return tuple(
         part for part in components if part.geom_type == "Polygon" and part.area > 0
     )
+
+
+def doorway_approach(region, center):
+    point = shapely.Point(center)
+    edges = pairwise(shapely.orient_polygons(region).exterior.coords)
+    start, end = min(edges, key=lambda edge: shapely.LineString(edge).distance(point))
+    # Shared doors store a wall centerline point. Clearance starts at the
+    # actual room-side edge of that wall.
+    edge = shapely.LineString([start, end])
+    position = edge.interpolate(edge.project(point))
+    x, y = np.subtract(end, start)
+    return (position.x, position.y), np.array([-y, x]) / np.hypot(x, y)
 
 
 def entrance_reachable(

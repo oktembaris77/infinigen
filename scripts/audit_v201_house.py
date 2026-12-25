@@ -15,6 +15,7 @@ from infinigen2.scenes.house import furnishings
 from infinigen2.scenes.house.floor_plan import house_room_polygon
 from infinigen2.scenes.placement import collision
 from infinigen2.scenes.placement.polygon_clearance import (
+    doorway_approach,
     entrance_reachable,
     footprint_inside,
     passage_regions,
@@ -23,18 +24,6 @@ from infinigen2.scenes.placement.polygon_clearance import (
 from infinigen2.scenes.placement.validation import SUPPORT_TOLERANCE, center_supported
 from infinigen2.scenes.room import kitchen_setup
 from infinigen2.scenes.setup_utils import back_face_grounded, bbox_face_grounded
-
-
-def doorway_approach(region, center):
-    point = shapely.Point(center)
-    edges = itertools.pairwise(shapely.orient_polygons(region).exterior.coords)
-    start, end = min(edges, key=lambda edge: shapely.LineString(edge).distance(point))
-    # Shared doors store a wall centerline point. Clearance starts at the
-    # actual room-side edge of that wall.
-    edge = shapely.LineString([start, end])
-    position = edge.interpolate(edge.project(point))
-    x, y = np.subtract(end, start)
-    return (position.x, position.y), np.array([-y, x]) / np.hypot(x, y)
 
 
 def audit_room(room, objects, decorations, hardware_targets):
@@ -114,7 +103,7 @@ def audit_room(room, objects, decorations, hardware_targets):
     }
 
 
-def audit_house(seed, room_count):
+def audit_house(seed, room_count, dimensions=(10, 8)):
     captured = []
     decorations = []
     hardware_targets = {}
@@ -147,7 +136,7 @@ def audit_house(seed, room_count):
         patch.object(kitchen_setup, "_hardware_rand", capture_hardware),
     ):
         house = furnishings.house_furnished_rand(
-            np.random.default_rng(seed), dimensions=(10, 8),
+            np.random.default_rng(seed), dimensions=dimensions,
             room_count=room_count, height=3,
         )
     rooms = [
@@ -157,6 +146,7 @@ def audit_house(seed, room_count):
     regions = [house_room_polygon(room.boundary_rings) for room in house.rooms]
     return {
         "seed": seed,
+        "dimensions_meters": dimensions,
         "expected_rooms": room_count,
         "actual_rooms": len(rooms),
         "room_overlap_m2": sum(a.intersection(b).area for a, b in itertools.combinations(regions, 2)),
@@ -168,8 +158,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--rooms", type=int, required=True)
+    parser.add_argument("--dimensions", type=float, nargs=2, default=(10, 8))
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if min(args.dimensions) <= 0 or not np.all(np.isfinite(args.dimensions)):
+        parser.error("dimensions must be finite and positive")
     with generate.skip_teardown_on_exit():
-        result = audit_house(args.seed, args.rooms)
+        result = audit_house(args.seed, args.rooms, tuple(args.dimensions))
         args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

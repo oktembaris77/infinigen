@@ -3,8 +3,8 @@
 import numpy as np
 import shapely
 
-from scripts.audit_v201_house import doorway_approach
 from infinigen2.scenes.placement.polygon_clearance import (
+    doorway_approach,
     entrance_reachable,
     passage_regions,
 )
@@ -53,3 +53,79 @@ def test_decoration_support_distinguishes_contact_from_gap():
     finally:
         for obj in objects:
             bpy.data.objects.remove(obj.item(), do_unlink=True)
+
+
+def test_house_dispatch_respects_area_bands_and_keeps_storage(monkeypatch):
+    from unittest.mock import Mock
+
+    from infinigen2.scenes.house import furnishings
+
+    expected = (
+        (9.99, {"_no_setup": 1.0, "_bathroom_setup": 1.0}),
+        (10.0, {
+            "_wall_sofa_setup": 1.0, "_wall_anchored_sofa_setup": 1.0,
+            "_dining_setup": 1.0, "_bed_setup": 1.0,
+            "_multi_bed_setup": 0.5, "_kitchen_setup": 1.0,
+        }),
+        (24.0, {
+            "_sofa_and_dining_setup": 2.0, "_kitchen_and_dining_setup": 1.0,
+            "_bed_and_desk_setup": 1.0,
+        }),
+    )
+    colliders = object()
+    result = furnishings._empty_setup(colliders)
+    names = {name for _, options in expected for name in options}
+    for name in names:
+        fn = Mock(return_value=result)
+        fn.__name__ = name
+        monkeypatch.setattr(furnishings, name, fn)
+    storage = Mock(return_value=result)
+    monkeypatch.setattr(furnishings, "_wall_storage_setup", storage)
+
+    for area, options in expected:
+        for target in options:
+            def choose(_rng, choices):
+                by_name = {fn.__name__: (fn, weight) for fn, weight in choices}
+                assert {name: weight for name, (_, weight) in by_name.items()} == options
+                return by_name[target][0]
+
+            monkeypatch.setattr(furnishings.pf.control, "choice", choose)
+            selected = getattr(furnishings, target)
+            selected.reset_mock()
+            storage.reset_mock()
+            region = shapely.box(0, 0, area, 1)
+            rng = np.random.default_rng(3)
+            assert furnishings.setup_from_space_rand(rng, region, [], 3, colliders) == result
+            selected.assert_called_once()
+            storage.assert_called_once()
+            assert storage.call_args.args[4] is colliders
+
+
+def test_house_storage_rejects_blocking_a_reachable_door(monkeypatch):
+    import bpy
+    import procfunc as pf
+
+    from infinigen2.scenes.house import furnishings
+    from infinigen2.scenes.placement import collision
+
+    storage = pf.ops.primitives.mesh_cube(size=0.6)
+    region = shapely.box(0, 0, 4, 4)
+    colliders = collision.collision_set([])
+
+    def propose(_rng, wall_planes, colliders, accept_layout):
+        assert not wall_planes
+        storage.item().location = (0.4, 2.0, 0.3)
+        bpy.context.view_layer.update()
+        assert not accept_layout(storage, [])
+        storage.item().location = (3.4, 3.4, 0.3)
+        bpy.context.view_layer.update()
+        assert accept_layout(storage, [])
+        return furnishings._empty_setup(colliders)
+
+    monkeypatch.setattr(furnishings, "wall_storage_setup_rand", propose)
+    try:
+        furnishings._wall_storage_setup(
+            np.random.default_rng(3), region, [], 3, colliders, ((0, 2),)
+        )
+    finally:
+        bpy.data.objects.remove(storage.item(), do_unlink=True)

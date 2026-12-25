@@ -22,6 +22,12 @@ from infinigen2.scenes.house.unfurnished import (
     house_unfurnished_rand,
 )
 from infinigen2.scenes.placement import collision as ccol
+from infinigen2.scenes.placement.polygon_clearance import (
+    doorway_approach,
+    entrance_reachable,
+    passage_regions,
+    world_footprint,
+)
 from infinigen2.scenes.room.bathroom_setup import bathroom_setup_rand
 from infinigen2.scenes.room.bed_setup import (
     BedSetupResult,
@@ -358,8 +364,28 @@ def _wall_storage_setup(
     wall_planes: list[pf.MeshObject],
     height: float,
     colliders: ccol.CollisionSet,
+    doorway_centers: tuple[tuple[float, float], ...] = (),
+    furniture: Sequence[pf.MeshObject] = (),
 ) -> SetupResult:
-    result = wall_storage_setup_rand(rng, wall_planes=wall_planes, colliders=colliders)
+    accept_layout = None
+    if doorway_centers:
+        footprints = [world_footprint(obj) for obj in furniture if obj.item().type == "MESH"]
+        clear_regions = passage_regions(region, footprints)
+        approaches = [doorway_approach(region, center) for center in doorway_centers]
+        reachable = [
+            approach for approach in approaches if entrance_reachable(clear_regions, *approach)
+        ]
+        if reachable:
+            def preserves_door_access(candidate, accepted):
+                occupied = footprints + [world_footprint(obj) for obj in [*accepted, candidate]]
+                after = passage_regions(region, occupied)
+                return all(entrance_reachable(after, *approach) for approach in reachable)
+
+            accept_layout = preserves_door_access
+
+    result = wall_storage_setup_rand(
+        rng, wall_planes=wall_planes, colliders=colliders, accept_layout=accept_layout
+    )
     return _furniture_setup(result, colliders, [])
 
 
@@ -420,6 +446,7 @@ def setup_from_space_rand(
     wall_planes: list[pf.MeshObject],
     height: float,
     colliders: ccol.CollisionSet,
+    doorway_centers: tuple[tuple[float, float], ...] = (),
 ) -> SetupResult:
     rng_main_choice, rng_main, rng_storage = rng.spawn(3)
     main_options = [
@@ -448,7 +475,8 @@ def setup_from_space_rand(
         f"in a {region.area:.1f}m2 room"
     )
     storage = _wall_storage_setup(
-        rng_storage, region, wall_planes, height, main.colliders
+        rng_storage, region, wall_planes, height, main.colliders,
+        doorway_centers, main.all_objects,
     )
     return _combined(main, storage)
 
@@ -461,11 +489,14 @@ def furnish_house_room_furniture_rand(
     flat_walls: list[pf.MeshObject],
     height: float,
     colliders: ccol.CollisionSet,
+    doorway_centers: tuple[tuple[float, float], ...] = (),
 ) -> HouseRoomFurnitureResult:
     rng_setup, rng_floor, rng_surface = rng.spawn(3)
     exterior, *interiors = boundary_rings
     region = shapely.Polygon(exterior, interiors)
-    setup = setup_from_space_rand(rng_setup, region, flat_walls, height, colliders)
+    setup = setup_from_space_rand(
+        rng_setup, region, flat_walls, height, colliders, doorway_centers
+    )
     floor_result = decorate_floor_objects_rand(
         rng_floor,
         objects=setup.all_objects,
@@ -505,10 +536,11 @@ def furnish_house_room_rand(
     colliders: ccol.CollisionSet,
     nonstorage_collection: pf.Collection | None = None,
     storage_collection: pf.Collection | None = None,
+    doorway_centers: tuple[tuple[float, float], ...] = (),
 ) -> HouseRoomFurnishingResult:
     rng_furniture, rng_small = rng.spawn(2)
     furniture = furnish_house_room_furniture_rand(
-        rng_furniture, boundary_rings, floor, flat_walls, height, colliders
+        rng_furniture, boundary_rings, floor, flat_walls, height, colliders, doorway_centers
     )
     small_result = decorate_room_small_objects_rand(
         rng_small,
@@ -594,6 +626,7 @@ def house_furnished_rand(
             colliders,
             nonstorage_collection=nonstorage_collection,
             storage_collection=storage_collection,
+            doorway_centers=tuple(room.doorway_centers.values()),
         )
         end_time = time.perf_counter()  # validate-ignore: test_determinism
         logger.info(
