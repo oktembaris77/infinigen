@@ -36,3 +36,12 @@ Reporting all rule names and source branches does not prove a test ran every
 caller-specific path. Keep unobserved or partly tested conditions open. In
 particular, independent positive and negative traces for every house group
 branch and every optional room fixture have not been established.
+
+## House rejection cases
+
+The real wall-storage placer was exercised with a rejecting layout predicate
+and retained the original collider set. A blocked bed setup exhausts wall
+poses and the house wrapper returns an empty group with its original colliders.
+A dining setup whose table and floor clearance cannot fit the room bounds
+returns an empty group before sampling a center. These regressions join the
+shared-door obstruction, mounted fixture and decor support checks.

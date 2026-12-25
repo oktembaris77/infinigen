@@ -89,6 +89,14 @@ def _place_in_free_floorspace(
     region: shapely.Polygon | None,
     clearance: float,
 ) -> MR | None:
+    minimum, maximum = pf.ops.attr.bbox_min_max(child.mesh, global_coords=False)
+    half_size = (maximum - minimum) / 2
+    for axis in (0, 1):
+        lower = bbox_min[axis] + clearance + half_size[axis]
+        upper = bbox_max[axis] - clearance - half_size[axis]
+        if lower > upper:
+            return None
+
     def footprint_clears(mesh: pf.MeshObject) -> bool:
         if region is not None and not center_inside(region, mesh):
             return False

@@ -63,3 +63,8 @@ A file-open trace of standalone living-room JSON generation (seed 3) found
 no opens of the installed StinsonBeach.hdr. This establishes non-use for
 that command. The optional USD import path and redistribution of the
 Blender wheel remain outside that evidence.
+
+The EXR immediately preceding the OpenUSD format conversion was inspected
+at revision 3e4a4ace352debe10481723df5a7ef6ede6e6ded. Its string header
+fields record the editing application and format, with no specific creator
+or rights field. This leaves the exact installed asset rights open.

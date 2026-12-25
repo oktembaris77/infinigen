@@ -190,3 +190,47 @@ def test_real_wall_storage_exhaustion_preserves_colliders():
     assert attempts, "Fixture must exercise the real placement predicate"
     assert result.colliders is colliders
     assert result.all_objects == result.storage == result.supports == []
+
+
+def test_real_house_bed_rejection_keeps_room_contents():
+    import bpy
+    import procfunc as pf
+
+    from infinigen2.scenes.house import furnishings
+    from infinigen2.scenes.placement import collision
+    from infinigen2.scenes.setup_utils import standalone_wall_planes
+
+    existing = set(bpy.data.objects)
+    try:
+        walls = standalone_wall_planes(length=4.0)
+        blocker = pf.ops.primitives.mesh_cube(size=20)
+        colliders = collision.collision_set(walls)
+        result = furnishings._bed_setup(
+            np.random.default_rng(3), shapely.box(-2, -2, 2, 2), walls, 3,
+            colliders, furniture=[blocker],
+        )
+        assert result == furnishings._empty_setup(colliders)
+        assert result.colliders is colliders
+        assert bpy.data.objects.get(blocker.item().name) is blocker.item()
+    finally:
+        for obj in set(bpy.data.objects) - existing:
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def test_real_house_dining_omits_table_when_footprint_cannot_fit():
+    import bpy
+
+    from infinigen2.scenes.house import furnishings
+    from infinigen2.scenes.placement import collision
+
+    existing = set(bpy.data.objects)
+    try:
+        colliders = collision.collision_set([])
+        result = furnishings._dining_setup(
+            np.random.default_rng(3), shapely.box(0, 0, 0.2, 0.2), [], 3, colliders
+        )
+        assert not result.all_objects
+        assert not result.colliders.objs
+    finally:
+        for obj in set(bpy.data.objects) - existing:
+            bpy.data.objects.remove(obj, do_unlink=True)
