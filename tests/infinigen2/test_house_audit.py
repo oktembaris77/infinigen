@@ -129,3 +129,41 @@ def test_house_storage_rejects_blocking_a_reachable_door(monkeypatch):
         )
     finally:
         bpy.data.objects.remove(storage.item(), do_unlink=True)
+
+
+def test_house_rejected_groups_preserve_input_colliders(monkeypatch):
+    from unittest.mock import Mock
+
+    from infinigen2.scenes.house import furnishings
+
+    colliders = object()
+    region = shapely.box(0, 0, 4, 4)
+    for wrapper, generator, rejection in (
+        (furnishings._bathroom_setup, "bathroom_setup_rand", furnishings.RejectedScene("fixture blocked")),
+        (furnishings._bed_setup, "bed_setup_rand", furnishings.RejectedScene("bed blocked")),
+        (furnishings._desk_setup, "desk_setup_rand", None),
+    ):
+        place = Mock(side_effect=rejection, return_value=None)
+        monkeypatch.setattr(furnishings, generator, place)
+        result = wrapper(np.random.default_rng(3), region, [], 3, colliders)
+        assert result == furnishings._empty_setup(colliders)
+        assert result.colliders is colliders
+        place.assert_called_once()
+
+
+def test_combined_house_continues_after_empty_bed_group(monkeypatch):
+    from unittest.mock import Mock
+
+    from infinigen2.scenes.house import furnishings
+
+    colliders = object()
+    empty = furnishings._empty_setup(colliders)
+    desk = empty._replace(all_objects=[object()], colliders=object())
+    monkeypatch.setattr(furnishings, "_bed_setup", Mock(return_value=empty))
+    place_desk = Mock(return_value=desk)
+    monkeypatch.setattr(furnishings, "_desk_setup", place_desk)
+    result = furnishings._bed_and_desk_setup(
+        np.random.default_rng(3), shapely.box(0, 0, 6, 5), [], 3, colliders
+    )
+    assert place_desk.call_args.args[-1] is colliders
+    assert result == desk

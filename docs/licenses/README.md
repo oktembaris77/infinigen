@@ -45,3 +45,16 @@ licenses and any downstream patches for a future redistribution audit.
 - [GNU libgomp license text](https://gcc.gnu.org/onlinedocs/libgomp/Copying.html)
 - [GCC Runtime Library Exception](https://www.gnu.org/licenses/gcc-exception-3.1.html)
 - [SQLite public-domain declaration](https://www.sqlite.org/copyright.html)
+
+## OpenUSD default dome texture
+
+The installed Linux bpy wheel contains the same StinsonBeach.hdr Git blob as
+OpenUSD v24.05. Pixar publishes a Stinson Beach HDRI collection under
+CC BY-NC-SA 4.0. The shared location and name are a provenance lead. The
+published collection does not establish that this exact Hdx blob is one of
+those files. The OpenUSD tag notice does not separately identify its rights.
+Keep this resource out of commercial catalog use and customer redistribution
+until its rights are verified. Infinigen2 does not explicitly load it.
+
+- [OpenUSD v24.05 asset](https://github.com/PixarAnimationStudios/OpenUSD/blob/v24.05/pxr/imaging/hdx/textures/StinsonBeach.hdr)
+- [Pixar Stinson Beach collection and terms](https://prod.renderman.pixar.com/piper-look-dev)
